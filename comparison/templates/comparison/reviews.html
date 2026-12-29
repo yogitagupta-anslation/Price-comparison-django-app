@@ -1,0 +1,104 @@
+{# Reviews: three numbers, the tabs, and cards for customers, articles and videos. page.js: tabs, "Read more", popup #}
+{% if result.sources %}
+<section id="reviews">
+  <header>
+    <h2>Reviews and ratings</h2>
+    <ul class="numbers">
+      {% if result.score %}<li class="card"><small><svg><use href="#icon-award"/></svg> Overall</small><b>{{ result.score }}</b><small>{{ result.total }} rating{{ result.total|pluralize }}</small></li>{% endif %}
+      {% if result.positive %}<li class="card good" title="Buyers who gave 4 or 5 stars"><small><svg><use href="#icon-rise"/></svg> Positive</small><b>{{ result.positive.0 }}%</b><small>on {{ result.positive.1 }}</small></li>{% endif %}
+      <li class="card blue"><small><svg><use href="#icon-talk"/></svg> Sources</small><b>{{ result.sources }}</b><small>shops, articles, videos</small></li>
+    </ul>
+  </header>
+
+  <div class="tabs">
+    <button type="button" value="*" aria-pressed="true">All <span>{{ result.cards }}</span></button>
+    {% if result.comments %}<button type="button" value=".comments" aria-pressed="false">Customers <span>{{ result.comments|length }}</span></button>{% endif %}
+    {% if result.articles %}<button type="button" value=".articles" aria-pressed="false">Articles <span>{{ result.articles|length }}</span></button>{% endif %}
+    {% if result.videos %}<button type="button" value=".videos" aria-pressed="false">YouTube <span>{{ result.videos|length }}</span></button>{% endif %}
+  </div>
+
+  {% if result.comments %}
+  <section class="comments">
+    <h3>{% include "comparison/icon.html" with name="quote" target="h3" %} Customer reviews <small>The first ones from each shop</small></h3>
+    <ul>
+      {% for review in result.comments %}
+      <li class="card review" style="--row: {{ forloop.counter0 }}">
+        <div class="who">
+          <span>{% if review.stars %}<span class="stars" style="--score: {{ review.stars }}"></span><span class="hidden">{{ review.stars }} out of 5</span>{% endif %}</span>
+          <span class="pill"{% if review.verified %} title="Verified purchase"{% endif %}>{{ review.shop }}{% if review.verified %} <svg><use href="#icon-tick"/></svg><span class="hidden">verified purchase</span>{% endif %}</span>
+        </div>
+        <p>“{{ review.text }}”</p>
+        <button class="more" type="button" aria-expanded="false"><span>Read more</span> <svg><use href="#icon-down"/></svg></button>
+        <div class="end">
+          {% if review.title %}<span class="pill{% if review.stars >= 4 %} green{% endif %}" title="{{ review.title }}">{{ review.title }}</span>{% endif %}
+          <small>{{ review.date }}</small>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if result.copies %}<p class="copies">{{ result.copies }} website{{ result.copies|pluralize }} copied reviews from a bigger shop, so we counted them only once.</p>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if result.articles %}
+  <section class="articles">
+    <h3>{% include "comparison/icon.html" with name="book" target="h3" %} Reviews in articles <small>Tech websites and blogs</small></h3>
+    <ul>
+      {% for article in result.articles %}
+      <li class="card review" style="--row: {{ forloop.counter0 }}; --score: {{ article.rating|default:0 }}">
+        <div class="who">
+          <span class="pill"><svg><use href="#icon-paper"/></svg> {{ article.site }}</span>
+          {% if article.rating %}<span><b>{{ article.rating }}</b><small>/5</small></span>{% endif %}
+        </div>
+        <h4>{{ article.title }}</h4>
+        <p>{{ article.summary }}</p>
+        {% if article.rating %}<span class="meter"></span>{% endif %}
+        <a class="whole" href="{{ article.url }}" target="_blank" rel="noopener" aria-label="Read full review: {{ article.title }}">Read full review <svg><use href="#icon-out"/></svg></a>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  {% if result.videos %}
+  <section class="videos">
+    <h3>{% include "comparison/icon.html" with name="video" target="h3" %} YouTube videos <small>Click a video to see what it covers</small></h3>
+    <ul>
+      {% for video in result.videos %}
+      <li class="card review" style="--row: {{ forloop.counter0 }}">
+        <div class="photo">
+          {% if video.photo %}<img src="{{ video.photo }}" alt="" loading="lazy" referrerpolicy="no-referrer">{% endif %}
+          {% if video.length %}<span class="length"><svg><use href="#icon-clock"/></svg> {{ video.length }}</span>{% endif %}
+          <span class="play"><svg><use href="#icon-play"/></svg></span>
+        </div>
+        <small>{{ video.channel }}</small>
+        <h4>{{ video.title }}</h4>
+        <div class="end">
+          <small>{% if video.views %}<svg><use href="#icon-eye"/></svg> {{ video.views }}<span class="hidden"> views</span>{% endif %} {% if video.likes %}<svg><use href="#icon-like"/></svg> {{ video.likes }}<span class="hidden"> likes</span>{% endif %}</small>
+          <a class="whole" href="{{ video.url }}" target="_blank" rel="noopener" aria-label="What it covers: {{ video.title }}">What it covers →</a>
+        </div>
+        <dialog aria-label="{{ video.title }}">
+          <form method="dialog">
+            <button class="cross" aria-label="Close"><svg><use href="#icon-cross"/></svg></button>
+            <p class="channel"><svg><use href="#icon-play"/></svg> {{ video.channel }}</p>
+            <h3>{{ video.title }}</h3>
+            <p>{% if video.views %}<svg><use href="#icon-eye"/></svg> {{ video.views }} views{% endif %} {% if video.likes %}<svg><use href="#icon-like"/></svg> {{ video.likes }} likes{% endif %} {% if video.length %}<svg><use href="#icon-clock"/></svg> {{ video.length }}{% endif %}</p>
+            <div class="covers">
+              <h4>What the video covers</h4>
+              {% if video.chapters %}
+              <ul>{% for part in video.chapters %}<li><a href="{{ part.url }}" target="_blank" rel="noopener"><b>{{ part.time }}</b> {{ part.title }}</a></li>{% endfor %}</ul>
+              {% else %}<p>{{ video.about|default:"The channel did not write anything about this video." }}</p>{% endif %}
+            </div>
+            <div class="end">
+              <button>Close</button>
+              <a class="button red" href="{{ video.url }}" target="_blank" rel="noopener">Watch on YouTube <svg><use href="#icon-out"/></svg></a>
+            </div>
+          </form>
+        </dialog>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</section>
+{% endif %}

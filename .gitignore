@@ -1,0 +1,7 @@
+.env.local
+search_cache.json
+__pycache__/
+api_hits.json
+.env.local.new
+price_places.db*
+known_shops.json

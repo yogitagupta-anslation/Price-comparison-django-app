@@ -1,0 +1,3 @@
+{% load static %}{# One animated icon from https://lordicon.com. It moves when the mouse is on "target" #}
+<lord-icon src="{% static 'comparison/icons/' %}{{ name }}.json" stroke="bold" loading="lazy" trigger="{{ trigger|default:'hover' }}"
+  {% if target %}target="{{ target }}"{% endif %} {% if state %}state="{{ state }}"{% endif %}></lord-icon>

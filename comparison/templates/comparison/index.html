@@ -1,0 +1,69 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% if result %}{{ result.title|truncatechars:60 }} | {% endif %}Price comparison</title>
+<link rel="icon" href="data:,">
+{# Dark or light: your last choice, or else the setting of your computer #}
+<script>document.documentElement.dataset.theme = localStorage.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
+<link rel="stylesheet" href="{% static 'comparison/style.css' %}">
+<script type="module" src="{% static 'comparison/lordicon.js' %}"></script>
+<script type="module" src="{% static 'comparison/page.js' %}"></script>
+</head>
+<body>
+
+<button id="theme" type="button" aria-label="Dark mode" title="Light or dark">
+  {% include "comparison/icon.html" with name="moon" target="button" %}
+  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v3m0 15v3M1.5 12h3m15 0h3M4.6 4.6l2.1 2.1m10.6 10.6 2.1 2.1m0-14.8-2.1 2.1M6.7 17.3l-2.1 2.1"/></svg>
+</button>
+
+<main>
+<section class="front">
+  <h1>Price comparison</h1>
+  <p>Paste a product link or type its name. You get the same product from other shops, lowest price first.</p>
+
+  <form method="post">
+    {% csrf_token %}
+    <div class="bar">
+      {% include "comparison/icon.html" with name="search" target=".bar" %}
+      {{ form.product }}
+      {% for field in form %}{% if field.field.choices %}
+      <select name="{{ field.name }}" id="{{ field.id_for_label }}" aria-label="{{ field.label }}">
+        <button type="button"><selectedcontent></selectedcontent></button>
+        {% for value, text in field.field.choices %}<option value="{{ value }}"{% if value == field.value %} selected{% endif %}>{{ text }}</option>{% endfor %}
+      </select>
+      {% endif %}{% endfor %}
+      <button class="send" aria-label="Compare" title="Compare (Enter)">
+        {% include "comparison/icon.html" with name="enter" target="button" %}
+        {% include "comparison/icon.html" with name="spinner" trigger="loop" state="loop-spin" %}
+      </button>
+    </div>
+    <p id="hint"></p>
+    <div id="errors" role="alert">{% for field in form %}{{ field.errors }}{% endfor %}</div>
+  </form>
+
+  {# The loading state. page.js shows it while a search is running #}
+  <section id="wait" class="card" hidden>
+    <span class="tile">{% include "comparison/icon.html" with name="search" trigger="loop" state="loop-spin" %}</span>
+    <h2 id="now" role="status"></h2>
+    <p>Checking prices, stock and versions for “<span id="asked"></span>”</p>
+    <div class="progress"><i></i></div>
+    <ol>
+      <li>Reading your product</li>
+      <li>Searching the web</li>
+      <li>Reading the shops</li>
+    </ol>
+    <p id="clock"></p>
+    <details><summary>Show every step</summary> <pre id="log"></pre></details>
+  </section>
+</section>
+
+{% include "comparison/shapes.html" %}
+<section id="result">{% if result %}{% include "comparison/results.html" %}{% endif %}</section>
+</main>
+
+<footer><a href="https://lordicon.com/">Animated icons by Lordicon.com</a></footer>
+
+</body>
+</html>
