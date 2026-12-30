@@ -1,18 +1,18 @@
 /* The search box: link, text, image or voice. And what comes before a search: chips and products to choose from. (Colours: style.css) */
 
 /* ---------- Link, text, image, voice ---------- */
-.methods { display: inline-flex; gap: 4px; margin: 0 0 14px; padding: 5px; border: 1px solid var(--line); border-radius: 24px; background: light-dark(#eceffbcc, #151a2ccc); }
+.methods { display: inline-flex; gap: 4px; margin: 0 0 14px; padding: 5px; border: 1px solid var(--line); border-radius: 24px; background: light-dark(#e3e5e2cc, #252214cc); }
 .methods label { position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 20px; border-radius: 19px; color: var(--text);
                  font-size: 14.5px; font-weight: 500; cursor: pointer; transition: background 0.2s, color 0.2s, box-shadow 0.2s; }
 .methods label:hover { background: var(--tint); }
 .methods svg { width: 18px; height: 18px; }
 .methods input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-.methods label:has(:checked) { background: light-dark(#fff, #26304f); box-shadow: 0 4px 12px -2px light-dark(#3350c433, #00000099); }
+.methods label:has(:checked) { background: light-dark(#fff, #434c15); box-shadow: 0 4px 12px -2px light-dark(#25221433, #00000099); }
 .methods label::after { content: ""; position: absolute; bottom: 0; width: 45%; height: 2.5px; border-radius: 9px; background: var(--main); scale: 0 1; transition: scale 0.35s var(--calm); }
 .methods label:has(:checked)::after { scale: 1; }
 .methods label:has(:checked) svg { color: var(--accent); }
 .methods label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
-.methods small { padding: 2px 8px; border-radius: 99px; background: #ffe0a0; color: #6b4300; font-size: 11.5px; }
+.methods small { padding: 2px 8px; border-radius: 99px; background: var(--main); color: #eff1f0; font-size: 11.5px; }
 :root:not([data-theme]) .methods { display: none; }                /* needs JavaScript. Without it: only text and links */
 
 .bar input[type="search"] { flex: 1 1 calc(100% - 40px); }
@@ -20,7 +20,7 @@ form:has([value="voice"]:checked) .bar input[type="search"] { flex-basis: calc(1
 @media (min-width: 641px) { form:not(:has([value="voice"]:checked)) #mic { display: none; } }
 .choice { position: relative; display: inline-flex; }
 .bar .send { margin-left: auto; }
-.bar.is-over { border-color: var(--accent); box-shadow: 0 0 0 3px #4a74ff40; }
+.bar.is-over { border-color: var(--accent); box-shadow: 0 0 0 3px #7c7e8040; }
 
 /* ---------- Voice ---------- */
 #mic { display: inline-flex; align-items: center; gap: 8px; height: 42px; padding: 0 20px; border: 1px solid var(--line); border-radius: 18px; background: var(--raised);
@@ -34,7 +34,7 @@ form:has([value="voice"]:checked) .bar input[type="search"] { flex-basis: calc(1
 .bar:has(#drop:not([hidden])) { padding: 14px; }
 .bar:has(#drop:not([hidden])) > lord-icon { display: none; }
 #drop { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 100%; min-width: 0; }
-.zone { position: relative; display: grid; justify-items: center; gap: 4px; padding: 24px 16px; border: 1.5px dashed light-dark(#1f2f7a4d, #c3d0ff4d); border-radius: 16px; text-align: center;
+.zone { position: relative; display: grid; justify-items: center; gap: 4px; padding: 24px 16px; border: 1.5px dashed light-dark(#51514c73, #c2c5c04d); border-radius: 16px; text-align: center;
         transition: border-color 0.2s, background 0.2s; }
 .zone:hover, .bar.is-over .zone { border-color: var(--accent); background: var(--tint); }
 .zone:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -58,7 +58,7 @@ form:has([value="voice"]:checked) .bar input[type="search"] { flex-basis: calc(1
 #photo-size::after { content: " •"; }
 #photo-state { color: var(--text); }
 #file i { display: inline-block; width: 14px; height: 14px; margin: 0 1px 0 3px; vertical-align: -2px; border-radius: 50%;
-          background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='m4 7.200 2.100 2.100L10 5.300' fill='none' stroke='%23fff' stroke-width='1.700' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") #12a36d; }
+          background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='m4 7.200 2.100 2.100L10 5.300' fill='none' stroke='%23fff' stroke-width='1.700' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") #434c15; }
 #file[data-state="busy"] i { border: 2px solid var(--line); border-top-color: var(--accent); background: none; animation: turn 0.8s linear infinite; }
 #file[data-state="busy"]::before { content: ""; position: absolute; inset: auto 18px 7px; height: 4px; border-radius: 9px; background: var(--line); }
 #file[data-state="busy"]::after { content: ""; position: absolute; bottom: 7px; left: 18px; width: calc(var(--sent) * (100% - 36px)); height: 4px; border-radius: 9px; background: var(--main); transition: width 0.2s; }
@@ -99,7 +99,7 @@ form:has([value="voice"]:checked) .bar input[type="search"] { flex-basis: calc(1
 #versus button { display: grid; gap: 2px; padding: 16px 18px; text-align: left; }
 #versus b { font-size: 22px; letter-spacing: -0.02em; }
 #versus span { color: var(--soft); font-size: 12.5px; }
-#versus [aria-pressed="true"] { --line: light-dark(#3d6bff, #7f9dffb3); }
+#versus [aria-pressed="true"] { --line: light-dark(#434c15, #bcc77eb3); }
 #versus [aria-pressed="true"] b { color: var(--accent); }
 .foreign { padding: 14px 18px; }
 .foreign small { display: block; }
@@ -113,7 +113,7 @@ form:has([value="voice"]:checked) .bar input[type="search"] { flex-basis: calc(1
   .methods label { gap: 0; width: 58px; padding: 0; }
   .methods label:has([value="voice"]) { display: none; }                      /* the microphone is in the box */
   .methods svg { width: 21px; height: 21px; }
-  .methods small { position: absolute; top: 7px; right: 11px; width: 8px; height: 8px; padding: 0; background: #f5a800; font-size: 0; }      /* Ultra: a yellow dot */
+  .methods small { position: absolute; top: 7px; right: 11px; width: 8px; height: 8px; padding: 0; background: var(--accent); font-size: 0; }      /* Ultra: a small dot */
   :is(#mic, .corner) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }      /* only for screen readers */
   .methods label > span { width: 0; font-size: 0; }                            /* screen readers still read it */
   .corner { right: 54px; width: 40px; padding: 0; justify-content: center; }
@@ -163,17 +163,11 @@ form:has([value="voice"]:checked) .bar input[type="search"] { flex-basis: calc(1
 
 /* ---------- The picture around the heading. The files are in the folder art ---------- */
 .art img { position: absolute; z-index: -1; pointer-events: none; animation: float 7s ease-in-out infinite alternate; }
-.art .coupon { position: static; display: block; width: 118px; margin: 0 auto -14px; animation-duration: 5s; filter: drop-shadow(0 14px 14px #3350c440); }
+.art .coupon { position: static; display: block; width: 118px; margin: 0 auto -14px; animation-duration: 5s; filter: drop-shadow(0 14px 14px #25221440); }
 .art .rings { top: -34px; left: 50%; width: 500px; translate: -50% 0; animation: none; }
-.art .cart { top: 150px; left: calc(50% - min(50vw - 36px, 660px)); width: 120px; filter: drop-shadow(0 22px 18px #3350c433); }
-.art .tag { top: 118px; right: calc(50% - min(50vw - 30px, 660px)); width: 140px; animation-delay: -3s; filter: drop-shadow(0 18px 18px #3350c433); }
-.art .bars { top: 300px; right: calc(50% - 480px); width: 112px; animation: none; }
-:root[data-theme="dark"] .art :is(.rings, .bars) { opacity: 0.22; }
-:root[data-theme="dark"] .art .cart { filter: invert(1) hue-rotate(180deg) brightness(2.3); }
-:root[data-theme="dark"] .art .tag { filter: brightness(0.72) saturate(1.4); }
+:root[data-theme="dark"] .art .rings { opacity: 0.22; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme]) .art img:not(.coupon) { opacity: 0.3; } }
 @keyframes float { to { translate: 0 -9px; } }
-@media (max-width: 1150px) { .art :is(.cart, .tag, .bars) { display: none; } }
 @media (max-width: 600px) { .art .coupon { width: 88px; margin-bottom: -20px; }  .art .rings { width: min(340px, 100vw); } }
 
 /* ---------- The flag in the list of countries ---------- */

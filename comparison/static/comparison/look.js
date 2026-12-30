@@ -9,7 +9,7 @@ const heading = techText(find("h1"), { align: "center", margin: 16, intro: "metr
 // ---------- Light or dark ----------
 function showTheme() {
   const isDark = root.dataset.theme === "dark";
-  heading.accentColor = isDark ? "#7f9dff" : "#3d6bff";
+  heading.accentColor = isDark ? "#bcc77e" : "#434c15";
   find("#theme").setAttribute("aria-pressed", isDark);
 }
 
