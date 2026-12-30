@@ -23,6 +23,10 @@ from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
 ROOT = Path(__file__).parent.parent         # the project folder, where price_compare.py is
+if __name__ == "__main__":                  # crawl() starts this file again, then Python must know the project folder
+    sys.path[0] = str(ROOT)
+
+from comparison import countries            # noqa: E402
 
 # =====================================================================
 # WHICH LIBRARIES EACH LEVEL USES
@@ -43,9 +47,8 @@ LEVEL_LIBRARIES = {
 }
 
 # Shops to search with MechanicalSoup. This is only the start: every shop that gives a price
-# is added to known_shops.json, so the list grows by itself.
-FIRST_SHOPS = ["flipkart.com", "imagineonline.store", "iplanet.one", "maplestore.in", "aptronixindia.com",
-               "bajajelectronics.com", "ubuy.co.in", "headphonezone.in"]
+# is added to known_shops.json, so the list grows by itself. Other countries: see first_shops in countries.py
+FIRST_SHOPS = list(countries.get("IN").first_shops)
 SHOPS_FILE = ROOT / "known_shops.json"
 SHOPS_TO_SEARCH = 24        # in one run
 SHOP_SEARCH_WORKERS = 8     # shops to search at the same time
@@ -54,7 +57,6 @@ CRAWL_PAGES = 30            # and after this many pages
 CRAWL_SHOPS = 8             # shops to crawl
 MEMORY_FILE = ROOT / "price_places.db"      # Scrapling remembers where prices were
 
-PRICE_PATTERN = r"\s*(₹|Rs\.?|INR)\s*\d[\d,]*(\.\d+)?\s*(/-)?\s*"      # the whole text must be a price
 BUY_PATTERN = r"add to (cart|bag|basket)|buy now"
 SEARCH_BOXES = ('input[type="search"], input[name="q"], input[name="s"], input[name="search"], '
                 'input[name="text"], input[name="query"], input[name="keyword"]')
@@ -70,8 +72,10 @@ def library_names(libraries):
 # =====================================================================
 # FIND A HIDDEN PRICE (returns the text, like '₹1,64,900', or '')
 # =====================================================================
-def is_price(text):
-    return bool(re.fullmatch(PRICE_PATTERN, text or ""))
+def is_price(text, country="IN"):
+    """'₹69,900' is a price in India, '$999' in the USA. The whole text must be a price."""
+    signs = "|".join(re.escape(sign) for sign in countries.get(country).signs)
+    return bool(re.fullmatch(rf"\s*({signs})\s*\d[\d,]*(\.\d+)?\s*(/-)?\s*", text or ""))
 
 
 def to_number(price):
@@ -87,34 +91,34 @@ def open_with_memory(html, url):
     return Selector(html, url=url, adaptive=True, storage_args={"storage_file": str(MEMORY_FILE), "url": url})
 
 
-def remember_place(html, url, price):
+def remember_place(html, url, price, country="IN"):
     """The normal way found this price. Save where it is on the page, once for each website."""
     page = open_with_memory(html, url)
     if page.retrieve("price"):
         return
     for tag in page.css("span, div, p, strong, b, h2, h3, h4"):
-        if is_price(str(tag.text)) and to_number(str(tag.text)) == price:
+        if is_price(str(tag.text), country) and to_number(str(tag.text)) == price:
             page.save(tag, "price")
             return
 
 
-def price_with_scrapling(html, url):
+def price_with_scrapling(html, url, country="IN"):
     """Look in the place where this website had its price before, even if the design changed a little."""
     page = open_with_memory(html, url)
     place = page.retrieve("price")
     # 90 = the place must look 90% the same. With a lower number we found wrong prices.
     matches = page.relocate(place, percentage=90, selector_type=True) if place else []
-    return next((str(tag.text) for tag in matches if is_price(str(tag.text))), "")
+    return next((str(tag.text) for tag in matches if is_price(str(tag.text), country)), "")
 
 
-def price_with_parsel(html, url):
+def price_with_parsel(html, url, country="IN"):
     """XPath can say: the first price that comes AFTER the big title. Crossed-out prices are skipped."""
     from parsel import Selector
     texts = Selector(html).xpath("//h1/following::*[not(self::del or self::s or self::strike or self::script)]/text()")
-    return next((text for text in texts.getall() if is_price(text)), "")
+    return next((text for text in texts.getall() if is_price(text, country)), "")
 
 
-def price_with_pyquery(html, url):
+def price_with_pyquery(html, url, country="IN"):
     """Start at the 'Add to cart' button and go up, until a box has a price in it."""
     from pyquery import PyQuery
     page = PyQuery(html)
@@ -123,7 +127,7 @@ def price_with_pyquery(html, url):
         if not re.search(BUY_PATTERN, button.text() or button.attr("value") or "", re.I):
             continue
         for box in list(button.parents().items())[::-1][:6]:        # the nearest box first
-            price = next((line for line in box.text().splitlines() if is_price(line)), "")
+            price = next((line for line in box.text().splitlines() if is_price(line, country)), "")
             if price:
                 return price
     return ""
@@ -132,28 +136,28 @@ def price_with_pyquery(html, url):
 learned = set()         # websites we already did in this run
 
 
-def learn_price(html, url, price, names):
+def learn_price(html, url, price, names, country="IN"):
     site = urlparse(url).netloc
     if "Scrapling" in names and site not in learned:
         learned.add(site)
         try:
-            remember_place(html, url, price)
+            remember_place(html, url, price, country)
         except Exception:           # only a bonus, so a problem here is not important
             pass
 
 
-def find_visible_price(html, url, names):
+def find_visible_price(html, url, names, country="IN"):
     """Returns (price text, who found it). A page is full of other prices (offers, similar products),
     so Parsel and PyQuery count only if both find the same price."""
     if not names or not re.search(BUY_PATTERN, html, re.I):         # no buy button = not a product page
         return "", ""
     try:
-        price = price_with_scrapling(html, url) if "Scrapling" in names else ""
+        price = price_with_scrapling(html, url, country) if "Scrapling" in names else ""
         if price:
             return price, "Scrapling"
         if "Parsel" in names and "PyQuery" in names:
-            price = price_with_parsel(html, url)
-            if price and to_number(price) == to_number(price_with_pyquery(html, url)):
+            price = price_with_parsel(html, url, country)
+            if price and to_number(price) == to_number(price_with_pyquery(html, url, country)):
                 return price, "Parsel + PyQuery"
     except Exception:               # strange HTML
         pass
@@ -213,18 +217,24 @@ def find_product_links(html, url, product):
 # =====================================================================
 # SEARCH INSIDE A SHOP
 # =====================================================================
-def load_shops():
+def load_shops_file():
+    """{"IN": ["croma.com"], "US": ["bestbuy.com"]}. An old file is only a list, those are shops in India."""
     try:
         saved = json.loads(SHOPS_FILE.read_text(encoding="utf-8"))
     except (OSError, ValueError):           # no file yet, or a broken one
-        saved = []
-    return saved + [shop for shop in FIRST_SHOPS if shop not in saved]
+        return {}
+    return saved if isinstance(saved, dict) else {"IN": saved}
 
 
-def save_shops(new_shops):
+def load_shops(country="IN"):
+    saved = load_shops_file().get(country, [])
+    return saved + [shop for shop in countries.get(country).first_shops if shop not in saved]
+
+
+def save_shops(new_shops, country="IN"):
     """The newest shops go first."""
-    shops = list(dict.fromkeys([*new_shops, *load_shops()]))
-    SHOPS_FILE.write_text(json.dumps(shops, indent=2), encoding="utf-8")
+    shops = list(dict.fromkeys([*new_shops, *load_shops(country)]))
+    SHOPS_FILE.write_text(json.dumps({**load_shops_file(), country: shops}, indent=2), encoding="utf-8")
 
 
 def search_one_shop(site, name, headers):
@@ -260,7 +270,8 @@ def search_inside_shops(sites, product, name, headers):
 # Each crawler runs in its own Python process, because it needs its own event loop.
 # =====================================================================
 def crawl(name, start_links, product):
-    """Returns {link: (html, '')}, the same format as the downloads in price_compare.py."""
+    """Returns {link: (html, '')}, the same format as the downloads in price_compare.py.
+    The new process finds the country in the product: product["country"]."""
     if not start_links:
         return {}
     with tempfile.TemporaryDirectory() as folder:
@@ -301,6 +312,7 @@ def crawl_with_scrapy(start_links, product):
         "CONCURRENT_REQUESTS": 8, "CONCURRENT_REQUESTS_PER_DOMAIN": 1, "DOWNLOAD_DELAY": 1.5,  # be polite
         "DOWNLOAD_TIMEOUT": 10,
         "RETRY_ENABLED": False, "CLOSESPIDER_TIMEOUT": CRAWL_SECONDS, "CLOSESPIDER_PAGECOUNT": CRAWL_PAGES,
+        "DEFAULT_REQUEST_HEADERS": {"Accept-Language": pc.make_headers(product.get("country"))["Accept-Language"]},
         "LOG_ENABLED": False, "TELNETCONSOLE_ENABLED": False})
     process.crawl(ProductSpider)
     process.start()
@@ -320,6 +332,7 @@ def crawl_with_crawlee(start_links, product):
     async def run():
         crawler = PlaywrightCrawler(
             headless=True, browser_type="chromium", fingerprint_generator=None,     # no disguise
+            browser_new_context_options={"locale": pc.country_of(product).language},
             respect_robots_txt_file=True, storage_client=MemoryStorageClient(), configure_logging=False,
             max_requests_per_crawl=CRAWL_PAGES, max_request_retries=0,
             goto_options={"wait_until": "domcontentloaded"}, navigation_timeout=timedelta(seconds=10), request_handler_timeout=timedelta(seconds=15),
@@ -398,7 +411,6 @@ def read_verdict(html, names):
 # crawl() starts this file again in a new process: python comparison/scrapers.py Scrapy job.json answer.json
 # =====================================================================
 if __name__ == "__main__":
-    sys.path[0] = str(ROOT)         # so that it can import price_compare.py
     crawler_name, job_file, answer_file = sys.argv[1:]
     task = json.loads(Path(job_file).read_text(encoding="utf-8"))
     result = CRAWLERS[crawler_name](task["links"], task["product"])

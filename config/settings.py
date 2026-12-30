@@ -30,10 +30,13 @@ TEMPLATES = [{
 }]
 
 STATIC_URL = "static/"                  # style.css and the .js files are in comparison/static
+STORAGES = {"staticfiles": {"BACKEND": "comparison.fresh_files.FreshFiles"}}         # your browser always gets the newest design
 mimetypes.add_type("text/javascript", ".js")        # some Windows computers forget this, then the browser ignores the file
 
 # The page asks for the progress twice a second. Without this line, that would fill your terminal.
 LOGGING = {"version": 1, "incremental": True, "loggers": {"django.server": {"level": "WARNING"}}}
+
+FILE_UPLOAD_MAX_MEMORY_SIZE = 9_000_000     # a photo (up to 8 MB) stays in memory, it is never saved on disk
 
 TIME_ZONE = "Asia/Kolkata"
 USE_THOUSAND_SEPARATOR = True           # show 4445 ratings as 4,445

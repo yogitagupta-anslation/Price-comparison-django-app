@@ -1,0 +1,60 @@
+<div class="card best">
+  <div>
+    <div class="badges">
+      <span class="pill green">{% include "comparison/icon.html" with name="check" target=".best" %} {{ ready|length }} APIs with a key</span>
+      {% if warnings %}<span class="pill accent">{% include "comparison/icon.html" with name="warning" target=".best" %} {{ warnings }} to check</span>{% endif %}
+    </div>
+    <p class="price">{{ month_hits }} hits</p>
+    <p>in {{ month }}, {{ all_hits }} in total</p>
+  </div>
+  <div>
+    <button id="refresh" class="button" type="button"{% if not asked %} disabled{% endif %}>{% include "comparison/icon.html" with name="search" target="button" %} Check again</button>
+    <span id="checked" role="status">{% if asked %}Checked at {% now "g:i A" %}{% else %}Asking the providers…{% endif %}</span>
+  </div>
+</div>
+
+<div class="card shops">
+<table>
+  <thead><tr><th>API and its keys</th><th class="hits">Hits this month</th><th class="left">Credits left</th><th class="renews">Renews or expires</th><th class="status">Status</th></tr></thead>
+  {% for row in ready %}
+  <tbody data-api="{{ row.api }}" data-keys="{{ row.keys_needed|join:' ' }}" data-page="{{ row.key_page }}">
+  <tr class="api" style="--row: {{ forloop.counter0 }}">
+    <th scope="rowgroup"><b>{{ row.api }}</b> <small>{{ row.used_for }}</small>
+      <span class="badges">{% if row.used_in %}Called by {% endif %}{% for mode in row.used_in %}<span class="pill{% if "backup" not in mode %} accent{% endif %}">{{ mode }}</span>{% empty %}No mode calls it yet{% endfor %}</span></th>
+    <td class="all" data-name="Hits this month"><b>{{ row.hits_this_month }}</b> <small>{{ row.hits_total }} in total</small></td>
+    <td class="change" colspan="3"><div>
+      <small>{% if row.one_account %}This provider does not allow several accounts. If its credits are over, the next API is used. Another key only replaces a wrong key.{% endif %}</small>
+      {% if not row.is_full %}<button type="button" data-action="add">Add another key</button>{% endif %}
+    </div></td>
+  </tr>
+  {% for key in row.keys %}
+  <tr class="key" style="--row: {{ forloop.parentloop.counter0 }}">
+    <th scope="row"><b>{{ key.label }}</b> <span class="ending">{{ key.key_ending }}</span>{% if key.in_use %} <span class="pill green">In use</span>{% endif %}
+      <span class="actions" data-slot="{{ key.slot }}" data-label="{{ key.label }}">
+        {% for action, text in actions %}<button type="button" data-action="{{ action }}" aria-label="{{ text }} {{ key.label }} of {{ row.api }}">{{ text }}</button>{% endfor %}
+      </span></th>
+    <td class="hits" data-name="Hits this month"><b>{{ key.hits }}</b></td>
+    <td class="left" data-name="Credits left">
+      {% if key.left_text %}<b>{{ key.left_text }}</b>{% if key.limit_text %} <small>of {{ key.limit_text }}</small>{% endif %}
+      {% if key.percent is not None %}<i class="meter {{ key.colour }}" style="--left: {{ key.percent }}%"></i>{% endif %}
+      {% elif key.status == "Checking" %}<i class="meter wait"></i>
+      {% else %}<small>Not shown</small>{% endif %}
+    </td>
+    <td class="renews" data-name="Renews or expires"><small>{% if key.status == "Checking" %}…{% else %}{{ key.renew_text }}{% endif %}</small></td>
+    <td class="status" data-name="Status"><span class="pill {{ key.colour }}">{% if key.colour == "green" %}{% include "comparison/icon.html" with name="check" target="tr" %} {% elif key.colour %}{% include "comparison/icon.html" with name="warning" target="tr" %} {% endif %}{{ key.short_status }}</span>{% if key.long_status %}<small>{{ key.long_status }}</small>{% endif %}</td>
+  </tr>
+  {% endfor %}
+  </tbody>
+  {% empty %}<tbody><tr class="key"><td colspan="5">No API has a key yet. Add one below.</td></tr></tbody>{% endfor %}
+</table>
+</div>
+
+{% if missing %}
+<h2>Not set up</h2>
+<ul class="missing">
+  {% for row in missing %}
+  <li class="card" data-api="{{ row.api }}" data-keys="{{ row.keys_needed|join:' ' }}" data-page="{{ row.key_page }}"><span><b>{{ row.api }}</b> <small>{{ row.used_for }}{% if row.hits_total %}, {{ row.hits_total }} hits{% endif %}</small><small>{% if row.used_in %}Called by {{ row.used_in|join:", " }}{% else %}No mode calls it yet{% endif %}</small></span>
+    <button type="button" data-action="add">Add key</button></li>
+  {% endfor %}
+</ul>
+{% endif %}

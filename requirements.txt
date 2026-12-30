@@ -1,4 +1,5 @@
 Django~=5.2.15
+gunicorn==27.0.1; sys_platform != "win32"
 requests==2.34.2
 beautifulsoup4==4.15.0
 playwright==1.61.0
@@ -15,3 +16,16 @@ pyquery==2.1.0
 trafilatura==2.1.0
 readability-lxml==0.8.4.1
 jusText==3.0.2
+# Understand a sentence
+rapidfuzz==3.14.3
+dateparser==1.4.1
+# Photo search (level ultra). Without the last three, only Google Lens is used
+Pillow==12.3.0
+zxing-cpp==3.2.3
+rapidocr==3.10.1
+opencv-python-headless==5.1.0.95
+onnxruntime==1.28.0
+# Voice search. Download the model once, see README.md
+faster-whisper==1.2.1
+av==18.1.1
+numpy==2.5.1

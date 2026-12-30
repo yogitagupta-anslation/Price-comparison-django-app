@@ -20,8 +20,10 @@ from django.test import Client
 
 import developer as dev
 import price_compare as pc
-from comparison import reviews, scrapers, services
+from comparison import history, reviews, scrapers, services
 from comparison import search_apis as apis
+
+history.FILE = Path(tempfile.mkdtemp()) / "test.db"          # made-up prices must never go into your real price history
 
 os.environ["DJANGO_SETTINGS_MODULE"] = "config.settings"
 django.setup()
@@ -404,7 +406,7 @@ def test_article_and_video():
 
 def test_strange_video_does_not_hide_the_prices():
     links = {}, {"https://www.youtube.com/watch?v=1": "A"}
-    strange = lambda links: {link: (r'"ownerChannelName":"a\x"', "") for link in links}
+    strange = lambda links, country: {link: (r'"ownerChannelName":"a\x"', "") for link in links}
     with patch.object(reviews, "search_miscellaneous", lambda *question: links), patch.object(pc, "download_many_fast", strange):
         assert reviews.find_miscellaneous(item("A"), pc.LEVELS["low"]) == ([], [])
 
@@ -415,7 +417,7 @@ def test_engines_run_together():
     working, most, together = [], {}, []
     lock = threading.Lock()
 
-    def slow_search(engine, query, result_pages):
+    def slow_search(engine, query, result_pages, country, log=None):
         with lock:
             working.append(engine)
             most[engine] = max(most.get(engine, 0), working.count(engine))
@@ -674,7 +676,7 @@ def test_all_steps():
     found = [shop_row("https://a.in/p", name, 160900.0), shop_row("https://cheap.in/p", name, 3925.0),
              shop_row("https://soldout.in/p", name, 150000.0, stock="Out of stock")]
     steps = {"sync_playwright": MagicMock(), "find_shops": lambda *question: ({}, [offer]),
-             "read_your_product": lambda browser, url: shop_row(url, "" if "broken" in url else name, 164900.0),
+             "read_your_product": lambda browser, url, country: shop_row(url, "" if "broken" in url else name, 164900.0),
              "read_all_pages": lambda *question: (list(found), ["https://a.in/2", "https://ajio.com/1"], {})}
     link = "https://www.flipkart.com/p"
     with patch.multiple(pc, **steps), patch.object(reviews, "find_miscellaneous", lambda *question: ([], [])):
@@ -702,7 +704,7 @@ def send_form(result=None, **answers):
     real_compare, pc.compare = pc.compare, lambda *question: searched.append(question) or result
     try:
         website = Client(SERVER_NAME="localhost")
-        page = website.post("/", {"product": "iphone 18 pro", "level": "low", "choice": "3", **answers})
+        page = website.post("/", {"product": "iphone 18 pro", "country": "IN", "level": "low", "choice": "3", **answers})
     finally:
         pc.compare = real_compare
     assert page.status_code == 200
@@ -715,7 +717,7 @@ def make_result(products, **more):
 
 
 def chosen(page):
-    """The answers that are selected in the two dropdowns: ['low', '3']"""
+    """The answers that are selected in the three dropdowns: ['IN', 'low', '3']"""
     return [tag["value"] for tag in pc.BeautifulSoup(page, "lxml").select("option[selected]")]
 
 
@@ -728,11 +730,11 @@ def shop_rows(page):
 
 def test_website_form():
     page = Client(SERVER_NAME="localhost").get("/").content.decode()
-    assert chosen(page) == ["low", "3"]                         # the free level, so nobody uses credits by accident
+    assert chosen(page) == ["IN", "low", "3"]                    # the free level, so nobody uses credits by accident
     assert "<table" not in page
     page, searched = send_form(make_result([]), product=" www.amazon.in/dp/B1 ", level="high", choice="1")
-    assert searched == [("https://www.amazon.in/dp/B1", "high", "1")]
-    assert chosen(page) == ["high", "1"] and "No prices found" in page
+    assert searched == [("https://www.amazon.in/dp/B1", "high", "1", "IN")]
+    assert chosen(page) == ["IN", "high", "1"] and "No prices found" in page
 
 
 def test_website_wrong_answers():
@@ -822,7 +824,91 @@ def test_indian_prices():
     prices = {284: "₹284", 1499: "₹1,499", 98765: "₹98,765", 164900: "₹1,64,900", 12345678: "₹1,23,45,678", 471.9: "₹471.90"}
     for price, text in prices.items():
         assert services.money(price, "INR") == text
-    assert services.money(1299, "USD") == "USD 1,299.00" and services.money(None, "INR") == ""
+    assert services.money(1299, "USD") == "$1,299" and services.money(None, "INR") == ""
+
+
+# ---------- Short links ----------
+def test_short_links():
+    class Reply:
+        def __init__(self, url): self.url = url
+        def __enter__(self): return self
+        def __exit__(self, *error): pass
+    real, asked = "https://www.amazon.in/dp/B0HG96MZ9P?ref=x", []
+    leads_to = {"https://amzn.in/d/00igwnvg": real, "https://www.shop.in/a": "https://shop.in/a?new=1"}
+
+    def fake_get(url, **options):
+        asked.append(url)
+        if url not in leads_to:
+            raise pc.requests.ConnectionError
+        return Reply(leads_to[url])
+    real_get, pc.requests.get = pc.requests.get, fake_get
+    try:
+        assert pc.follow_short_link("https://amzn.in/d/00igwnvg") == real
+        assert pc.follow_short_link("https://www.shop.in/a") == "https://www.shop.in/a"       # the same website
+        assert pc.follow_short_link("https://broken.in/x") == "https://broken.in/x"
+        long_link = "https://www.shop.in/" + "a" * 60
+        assert pc.follow_short_link(long_link) == long_link and long_link not in asked
+    finally:
+        pc.requests.get = real_get
+
+
+def test_name_from_link():
+    names = {
+        "https://www.nike.com/in/t/air-force-1-07-shoes-WrLlWX/CW2288-111": "nike air force 1 07 shoes",
+        "https://www.croma.com/apple-iphone-15-128gb-black-/p/300652": "apple iphone 15 128gb black",
+        "https://www.ajio.com/h-m-women-straight-fit-jeans/p/700342445_blue": "h&m women straight fit jeans",
+        "https://www.jiomart.com/product/apple-iphone-16-pro-256-gb-mhxt4r-17505417": "apple iphone 16 pro 256 gb",
+        "https://www.adidas.co.in/samba-og-shoes/B75806.html": "adidas samba og shoes",
+        "https://www2.hm.com/en_in/productpage.1227154001.html": "",
+        "https://www.croma.com/phones/mobile-phones/c/10": "",
+        "https://www.amazon.in/dp/B0HG96MZ9P": "", "https://www.nike.com": "",
+    }
+    for link, name in names.items():
+        assert pc.name_from_link(link) == name, (link, pc.name_from_link(link))
+
+
+def test_refused_link():
+    """The shop refuses us: search for the name in the link. A page that is gone stays an error."""
+    link = "https://www.croma.com/apple-iphone-15-128gb-black-/p/300652"
+    real = pc.download_fast, pc.download_many_with_browser
+    pc.download_many_with_browser = lambda browser, links, country: {links[0]: ("", "refused (403)")}
+    try:
+        pc.download_fast = lambda url, country: ("", "refused (403)")
+        product = pc.read_your_product(None, link)
+        assert product["title"] == "apple iphone 15 128gb black" and product["is_text"] and product["from_link"] == link
+        assert "croma.com did not let us read" in " ".join(pc.make_notes(product))
+        assert pc.read_your_product(None, "https://www.amazon.in/dp/B0HG96MZ9P?ref=" + "x" * 60)["title"] == ""
+        pc.download_fast = lambda url, country: ("", "page not found")
+        assert pc.read_your_product(None, link)["title"] == ""
+    finally:
+        pc.download_fast, pc.download_many_with_browser = real
+
+
+def test_version_with_price():
+    """One page with many colours: take the colour of the link, never the price of another colour."""
+    def version(number, colour, price=None):
+        return {"@type": "Product", "name": "Puma Runner", "sku": number, "color": colour,
+                **({"offers": {"price": price, "priceCurrency": "INR"}} if price else {})}
+    items = [version("MP000000000000001", "Black"), version("MP000000000000002", "Blue", 900),
+             version("MP000000000000003", "Red", 1650)]
+    assert pc.pick_product(items, "https://a.in/puma/p-mp000000000000003", None)["offers"]["price"] == 1650
+    assert "offers" not in pc.pick_product(items, "https://a.in/puma", None)           # black has no price
+    items.append(version("MP000000000000004", "Black", 1200))
+    assert pc.pick_product(items, "https://a.in/puma", None)["offers"]["price"] == 1200
+
+
+def test_hidden_price_of_your_link():
+    html = "<h1>Puma Runner Shoes</h1><div><p>₹1,650</p><button>Add to cart</button></div>"
+    link, real = "https://a.in/" + "x" * 60, (pc.download_fast, pc.download_many_with_browser, scrapers.price_with_scrapling)
+    pc.download_fast = lambda url, country: (html, "")
+    pc.download_many_with_browser = lambda browser, links, country: {links[0]: ("", "refused (403)")}
+    scrapers.price_with_scrapling = lambda html, url, country: ""
+    try:
+        product = pc.read_your_product(None, link)
+        assert product["price"] == 1650 and product["found_by"] == "Parsel + PyQuery"
+        assert "please check it" in " ".join(pc.make_notes(product))
+    finally:
+        pc.download_fast, pc.download_many_with_browser, scrapers.price_with_scrapling = real
 
 
 # ---------- Developer mode: usage and new keys ----------
@@ -850,8 +936,8 @@ def fake_provider(answer, function):
 def test_usage_formats():
     answers = {
         "OpenWeb Ninja": ({"data": {"quotas": [{"limit": 100, "remaining": 40}]}}, (40, 100)),
-        "SerpApi": ({"total_searches_left": 40, "searches_per_month": 250}, (40, 250)),
-        "SearchApi": ({"account": {"remaining_searches": 40, "monthly_allowance": 100}}, (40, 100)),
+        "SerpApi": ({"total_searches_left": 40, "searches_per_month": 250, "plan_renewal_date": "2027-01-05"}, (40, 250, "2027-01-05")),
+        "SearchApi": ({"account": {"remaining_searches": 40, "monthly_allowance": 100}}, (40, 100, None)),
         "Search1API": ({"usage": 40}, (40, None)),
         "Scrapingdog": ({"requestLimit": 100, "requestUsed": 60}, (40, 100)),
         "Zenserp": ({"remaining_requests": 40}, (40, None)),

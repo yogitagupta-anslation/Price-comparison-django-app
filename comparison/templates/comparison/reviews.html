@@ -3,19 +3,20 @@
 <section id="reviews">
   <header>
     <h2>Reviews and ratings</h2>
+    <div class="tabs">
+      <button type="button" value="*" aria-pressed="true">All <span>{{ result.cards }}</span></button>
+      {% if result.comments %}<button type="button" value=".comments" aria-pressed="false">Customers <span>{{ result.comments|length }}</span></button>{% endif %}
+      {% if result.articles %}<button type="button" value=".articles" aria-pressed="false">Articles <span>{{ result.articles|length }}</span></button>{% endif %}
+      {% if result.videos %}<button type="button" value=".videos" aria-pressed="false">YouTube <span>{{ result.videos|length }}</span></button>{% endif %}
+    </div>
+    {% if result.score or result.positive %}      {# only "Sources" would say the same as the tab "All" #}
     <ul class="numbers">
       {% if result.score %}<li class="card"><small><svg><use href="#icon-award"/></svg> Overall</small><b>{{ result.score }}</b><small>{{ result.total }} rating{{ result.total|pluralize }}</small></li>{% endif %}
       {% if result.positive %}<li class="card good" title="Buyers who gave 4 or 5 stars"><small><svg><use href="#icon-rise"/></svg> Positive</small><b>{{ result.positive.0 }}%</b><small>on {{ result.positive.1 }}</small></li>{% endif %}
       <li class="card blue"><small><svg><use href="#icon-talk"/></svg> Sources</small><b>{{ result.sources }}</b><small>shops, articles, videos</small></li>
     </ul>
+    {% endif %}
   </header>
-
-  <div class="tabs">
-    <button type="button" value="*" aria-pressed="true">All <span>{{ result.cards }}</span></button>
-    {% if result.comments %}<button type="button" value=".comments" aria-pressed="false">Customers <span>{{ result.comments|length }}</span></button>{% endif %}
-    {% if result.articles %}<button type="button" value=".articles" aria-pressed="false">Articles <span>{{ result.articles|length }}</span></button>{% endif %}
-    {% if result.videos %}<button type="button" value=".videos" aria-pressed="false">YouTube <span>{{ result.videos|length }}</span></button>{% endif %}
-  </div>
 
   {% if result.comments %}
   <section class="comments">
@@ -91,7 +92,7 @@
             </div>
             <div class="end">
               <button>Close</button>
-              <a class="button red" href="{{ video.url }}" target="_blank" rel="noopener">Watch on YouTube <svg><use href="#icon-out"/></svg></a>
+              <a class="button" href="{{ video.url }}" target="_blank" rel="noopener">Watch on YouTube <svg><use href="#icon-out"/></svg></a>
             </div>
           </form>
         </dialog>

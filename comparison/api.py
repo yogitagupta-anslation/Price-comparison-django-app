@@ -7,12 +7,9 @@ All searches are kept in memory, so start the service with ONE process:
 """
 
 import hmac
-import ipaddress
 import json
 import os
-import re
 import secrets
-import socket
 import time
 from threading import Lock, Thread
 
@@ -21,11 +18,12 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
 import price_compare as pc
-from comparison import services
+from comparison import assistant, countries, history, services
 
 API_TOKEN = os.environ.get("API_TOKEN", "")
 MAX_WAITING = 4                 # searches run one after the other, so more than this would wait too long
 KEEP_SECONDS = 15 * 60          # how long a finished search can still be read
+SAME_SECONDS = 10 * 60          # the same search again in this time: we give the answer that we already have
 
 jobs, jobs_lock = {}, Lock()
 
@@ -42,36 +40,26 @@ def is_allowed(request):
     return hmac.compare_digest(request.headers.get("Authorization", "").encode(), f"Bearer {API_TOKEN}".encode())
 
 
-def is_public(product):
-    """False for a link to this server or to its own network. Everything else, also a name, is fine."""
-    if not product.lower().startswith("http"):      # compare() opens everything that starts with http
-        return True
-    # Only normal links, because a browser also opens strange ones like http:/127.0.0.1
-    link = re.match(r"https?://([\w.-]+)(:\d+)?([/?#]|$)", product, re.I)
-    try:
-        found = socket.getaddrinfo(link.group(1), None) if link else []
-        return bool(found) and all(ipaddress.ip_address(item[4][0]).is_global for item in found)
-    except (OSError, ValueError):                   # no such website, or a broken link
-        return False
-
-
-def to_json(result, choice):
+def to_json(result, choice, budget=(None, None)):
     """The same as on the page, but links are plain addresses and not HTML."""
-    page = services.prepare(result, choice)
+    page = services.prepare(result, choice, budget)
     for row in [*page["rows"], page["best"] or {}]:
         row.pop("link", None)
+    if page["your_link"]:
+        page["your_link"]["link"] = result["your_link"]["url"]
+    page["price_history"] = history.for_products(result["products"]) if page["show_prices"] else None
     page["unread"] = [{"url": url, "name": pc.site_name(url)} for url in result["unread"]]
     return page
 
 
-def run(job, product, level, choice):
+def run(job, product, level, choice, country=countries.DEFAULT, budget=(None, None)):
     try:
         with services.one_search:
             job["runs"] = True
-            result = pc.compare(product, level, choice)
+            result = services.find(product, level, choice, country)
             job["messages"] = list(pc.messages)
         if result:
-            job.update(status="done", result=to_json(result, choice))
+            job.update(status="done", result=to_json(result, choice, budget))
         else:
             job.update(status="failed", error=pc.NOT_READABLE)
     except Exception:                               # the visitor gets a normal message, the reason is in the terminal
@@ -79,6 +67,18 @@ def run(job, product, level, choice):
         job.update(status="failed", error="The search stopped. Please try again.")
     finally:
         job.update(runs=False, ended=time.time())
+
+
+def find_same(question):
+    """Somebody asks the same right now, or did it a moment ago. Then nobody has to wait for a second search."""
+    newest = time.time() - SAME_SECONDS
+    return next((key for key, job in jobs.items() if job.get("question") == question
+                 and (job["status"] == "running" or job["status"] == "done" and job.get("ended", time.time()) > newest)), None)
+
+
+def health(request):
+    """For the server: is the program running?"""
+    return JsonResponse({"ok": True})
 
 
 @csrf_exempt                                        # no cookies here: the token decides who can use it
@@ -90,24 +90,34 @@ def start(request):
     try:
         data = json.loads(request.body)
         product, level, choice = str(data["product"]).strip()[:2000], data["level"], data["choice"]
-    except (ValueError, KeyError, TypeError):
+        country = data.get("country") or countries.DEFAULT                          # these three are optional
+        budget = tuple(float(data[name]) if data.get(name) else None for name in ("min_price", "max_price"))
+        if not all(price is None or 0 <= price < 1e12 for price in budget):         # also refuses NaN
+            raise ValueError
+    except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
         return error("Send product, level and choice as JSON.", 400)
+    if country not in list(countries.COUNTRIES):
+        return error(f"This country does not exist. Use one of: {', '.join(countries.COUNTRIES)}.", 422)
     if level not in list(pc.LEVELS) or choice not in ("1", "2", "3"):
         return error("This level or choice does not exist.", 422)
     product = pc.check_product(product)
     if not product:
         return error("Add the brand and the model, for example: iphone 18 pro", 422)
-    if not is_public(product):
+    if not pc.is_public(product):
         return error("Use the link of a product page in an online shop.", 422)
 
     with jobs_lock:
         for old in [key for key, job in jobs.items() if job.get("ended", time.time()) < time.time() - KEEP_SECONDS]:
             del jobs[old]
+        question = (product, level, choice, country, budget)
+        same = find_same(question)
+        if same:
+            return JsonResponse({"id": same}, status=202)
         if sum(job["status"] == "running" for job in jobs.values()) >= MAX_WAITING:
             return error("Many people are searching right now. Please try again in a minute.", 429)
         key = secrets.token_urlsafe(16)
-        job = jobs[key] = {"status": "running", "messages": [], "runs": False}
-    Thread(target=run, args=(job, product, level, choice), daemon=True).start()
+        job = jobs[key] = {"status": "running", "messages": [], "runs": False, "question": question}
+    Thread(target=run, args=(job, product, level, choice, country, budget), daemon=True).start()
     return JsonResponse({"id": key}, status=202)
 
 
@@ -122,3 +132,46 @@ def progress(request, key):
     answer = {"status": job["status"], "messages": messages}
     answer.update({name: job[name] for name in ("result", "error") if name in job})
     return JsonResponse(json.loads(pc.drop_half_emojis(json.dumps(answer, ensure_ascii=False, default=str))))
+
+
+# =====================================================================
+# BEFORE A SEARCH: the same helpers as on the page (assistant.py). Send a normal form (multipart/form-data)
+# =====================================================================
+def answer(request, function, *question):
+    if not is_allowed(request):
+        return error("Wrong or missing token.", 401)
+    if request.method != "POST":
+        return error("Send a POST request.", 405)
+    try:
+        return JsonResponse(function(*question))
+    except assistant.Problem as problem:
+        return error(str(problem), 422)
+
+
+def read(request, *names):
+    """The text fields of a request that is allowed. Do not read anything from strangers."""
+    return [request.POST.get(name, "") for name in names] if is_allowed(request) else [""] * len(names)
+
+
+@csrf_exempt
+def understand(request):
+    return answer(request, assistant.understand, *read(request, "product", "country"))
+
+
+@csrf_exempt
+def suggest(request):
+    return answer(request, assistant.suggest, *read(request, "product", "country", "level", "category"))
+
+
+@csrf_exempt
+def recognise(request):
+    photo = request.FILES.get("photo") if is_allowed(request) else None
+    return answer(request, assistant.recognise, photo, *read(request, "country", "level"))
+
+
+@csrf_exempt
+def hear(request):
+    sound = request.FILES.get("sound") if is_allowed(request) else None
+    if sound and sound.size > 600_000:
+        return error("This recording is too long.", 422)
+    return answer(request, lambda: {"text": assistant.hear(sound.read() if sound else b"", *read(request, "country"))})

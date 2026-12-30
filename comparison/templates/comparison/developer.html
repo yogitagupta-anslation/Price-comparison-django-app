@@ -1,0 +1,47 @@
+{% load static %}<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>API keys | Price comparison</title>
+<link rel="icon" href="data:,">
+<script>document.documentElement.dataset.theme = localStorage.theme || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");</script>
+<link rel="stylesheet" href="{% static 'comparison/style.css' %}">
+<script type="module" src="{% static 'comparison/lordicon.js' %}"></script>
+<script type="module" src="{% static 'comparison/developer.js' %}"></script>
+</head>
+<body>
+
+<a class="corner" href="/" data-tip="Search">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.800-3.800"/></svg> <span>Search</span>
+</a>
+{% include "comparison/theme.html" %}
+
+<main id="developer">
+  <section class="front">
+    <h1>API keys</h1>
+    <p>See how much of each API is used and left. Add more keys: if one is wrong or its credits are over, the next one is used.</p>
+  </section>
+  <section id="apis" aria-busy="true">{% include "comparison/developer_apis.html" %}</section>
+  <div class="notes">
+    <p>Hits = how often this tool called an API. Backup = only called if the APIs before it find nothing. Checking the credits and testing a key here uses no searches.</p>
+    <p>Your keys stay in .env.local on this computer. This page only shows the last 4 characters.</p>
+  </div>
+</main>
+
+<dialog aria-labelledby="new-key">
+  <form method="post" action="{% url 'developer_key' %}" autocomplete="off">
+    {% csrf_token %}
+    <button class="cross" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <h3 id="new-key"></h3>
+    <p id="help">Get a key on <a id="key-page" target="_blank" rel="noopener">their website</a>, then paste it here.</p>
+    <input type="hidden" name="api"><input type="hidden" name="action"><input type="hidden" name="slot">
+    <div id="fields"></div>
+    <p id="answer" role="alert"></p>
+    <button class="button" type="submit">Save key</button>
+  </form>
+</dialog>
+
+<footer><a href="https://lordicon.com/">Animated icons by Lordicon.com</a></footer>
+</body>
+</html>

@@ -2,6 +2,9 @@
 search_cache.json
 __pycache__/
 api_hits.json
+exchange_rates.json
+api_keys_state.json
 .env.local.new
 price_places.db*
+price_history.db*
 known_shops.json

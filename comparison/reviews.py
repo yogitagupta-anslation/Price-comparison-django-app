@@ -54,12 +54,12 @@ def shorten(text, length=REVIEW_LENGTH):
 
 
 def month(text):
-    """'2025-10-06' or 'Reviewed in India on 6 October 2025' -> 'Oct 2025'"""
+    """'2025-10-06', 'Reviewed in India on 6 October 2025' or American 'October 6, 2025' -> 'Oct 2025'"""
     text = str(text or "")
     match = re.search(r"(\d{4})-(0[1-9]|1[0-2])-\d\d", text)
     if match:
         return f"{month_abbr[int(match.group(2))]} {match.group(1)}"
-    match = re.search(r"\d ([A-Z][a-z]{2})[a-z]* (\d{4})", text)
+    match = re.search(r"\d ([A-Z][a-z]{2})[a-z]* (\d{4})", text) or re.search(r"\b([A-Z][a-z]{2})[a-z]* \d\d?, (\d{4})", text)
     return f"{match.group(1)} {match.group(2)}" if match else ""
 
 
@@ -229,8 +229,9 @@ def overall_rating(rated):
 # =====================================================================
 def pick_links(product, results, is_wanted):
     """Keep only results about our product. Returns {link: title}."""
+    country = pc.country_of(product)
     return {result["href"].split("#")[0]: result["title"] for result in results
-            if is_wanted(result["href"], result["title"]) and is_same_model(product, result["title"])}
+            if is_wanted(result["href"], result["title"], country) and is_same_model(product, result["title"])}
 
 
 def search_miscellaneous(product, level):
@@ -239,7 +240,7 @@ def search_miscellaneous(product, level):
     article_query = f"{model_name(product)} review verdict"
     video_query = f"{model_name(product)} review site:youtube.com"
     articles, videos, cache = {}, {}, pc.load_cache()
-    engines = pc.SEARCH_ENGINES
+    engines, country = pc.SEARCH_ENGINES, pc.country_of(product).code
     max_articles = level["articles"] * 2        # find extra, because some cannot be opened
 
     for number in range(len(engines)):
@@ -248,7 +249,8 @@ def search_miscellaneous(product, level):
             searches.append((engines[number], article_query))
         if len(videos) < level["videos"]:
             searches.append((engines[(number + 1) % len(engines)], video_query))
-        for (engine, query), results in zip(searches, pc.run_searches(searches, cache, level["result_pages"])):
+        answers = pc.run_searches(searches, cache, level["result_pages"], country)
+        for (engine, query), results in zip(searches, answers):
             if query == article_query:
                 articles |= pick_links(product, results, is_article_link)
             else:
@@ -256,18 +258,19 @@ def search_miscellaneous(product, level):
 
     pc.save_cache(cache)
     if len(articles) < max_articles:            # still too few, so ask the web search APIs
-        results = search_apis.find_links(article_query, level["apis"], pc.log, level["use_all_apis"])
+        results = search_apis.find_links(article_query, level["apis"], pc.log, level["use_all_apis"], country)
         articles |= pick_links(product, results, is_article_link)
     return dict(list(articles.items())[:max_articles]), dict(list(videos.items())[:level["videos"]])
 
 
-def is_video_link(link, title):
+def is_video_link(link, title, country):
     return pc.site_name(link) == "youtube.com" and "/watch?v=" in link
 
 
-def is_article_link(link, title):
+def is_article_link(link, title, country):
+    """country = the record of countries.py. Its shops are not articles."""
     site = pc.site_name(link)
-    if not site or site in pc.BIG_SHOPS + pc.FASHION_SHOPS or pc.is_foreign(site):
+    if not site or site in country.big_shops + country.fashion_shops or pc.is_foreign(site, country.code):
         return False
     if any("." + name in "." + site for name in SOCIAL_SITES):
         return False
@@ -344,7 +347,7 @@ def find_miscellaneous(product, level):
     """Returns (articles, videos). price_compare.py runs this in the background."""
     try:
         article_links, video_links = search_miscellaneous(product, level)
-        pages = pc.download_many_fast([*article_links, *video_links])
+        pages = pc.download_many_fast([*article_links, *video_links], pc.country_of(product).code)
         articles = [read_article(pages[link][0], link, title, level["libraries"]["articles"])
                     for link, title in article_links.items() if pages[link][0]]
         videos = [read_video(pages[link][0], link, title)

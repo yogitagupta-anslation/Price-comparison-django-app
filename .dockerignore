@@ -1,0 +1,10 @@
+# These files never go to a server image
+.env*
+.git
+**/__pycache__
+*.db*
+search_cache.json
+api_hits.json
+api_keys_state.json
+exchange_rates.json
+known_shops.json

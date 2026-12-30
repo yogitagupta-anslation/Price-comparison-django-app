@@ -3,6 +3,7 @@
   <div>
     <h2 tabindex="-1">{{ result.title|truncatechars:120 }}</h2>
     <span id="count" class="pill" role="status">{{ result.rows|length }} shop{{ result.rows|pluralize }} found</span>
+    <span class="pill">{{ result.country }}</span>
   </div>
   {% if result.rows %}<p>{% include "comparison/icon.html" with name="link" target=".title" %} Direct links to the shops</p>{% endif %}
   {% if result.show_reviews and result.score %}
@@ -11,15 +12,22 @@
   {% endif %}
 </header>
 
+{% if result.your_link %}
+<p class="card foreign">Your link is from another country: <b>{{ result.your_link.link }}</b>
+  {% if result.your_link.price %}<span data-amount="{{ result.your_link.amount }}" data-currency="{{ result.your_link.currency }}">{{ result.your_link.price }}</span>{% endif %}
+  <small>Not compared with the prices below, because shipping and import tax are extra.</small></p>
+{% endif %}
+
 {% with best=result.best %}{% if best %}
 <section class="card best">
   <div>
     <p class="badges">
-      <span class="pill amber">{% include "comparison/icon.html" with name="coupon" target=".best" %} Lowest price</span>
+      <span class="pill accent">{% include "comparison/icon.html" with name="coupon" target=".best" %} Lowest price</span>
       <span class="pill{% if best.stock == "In stock" %} green{% endif %}">{% if best.stock == "In stock" %}{% include "comparison/icon.html" with name="check" target=".best" %} In stock{% else %}Stock unknown{% endif %}</span>
       {% if result.saving %}<span class="pill">{% include "comparison/icon.html" with name="coins" target=".best" %} Save {{ result.saving }} vs highest</span>{% endif %}
     </p>
-    <p class="price">{{ best.price }}</p>
+    <p class="price" data-amount="{{ best.amount }}" data-currency="{{ best.currency }}">{{ best.price }}</p>
+    {% if best.budget %}<p class="cheap">{{ best.budget }}</p>{% endif %}
     <p>Best deal at <b>{{ best.link }}</b></p>
   </div>
   <div>
@@ -38,8 +46,13 @@
   {% if result.show_prices %}
   <button id="in-stock" type="button" aria-pressed="false">{% include "comparison/icon.html" with name="check" target="button" %} In stock only</button>
   <button id="sort" type="button">{% include "comparison/icon.html" with name="sort" target="button" %} Price: <span>Low to High</span></button>
+  <select id="also" aria-label="Also show prices in">
+    <option value="">Also show in...</option>
+    {% for currency in currencies %}{% if currency != result.currency %}<option>{{ currency }}</option>{% endif %}{% endfor %}
+  </select>
   {% endif %}
 </div>
+<p id="rate-note" hidden></p>
 {% endif %}
 
 {% if result.rows %}
@@ -64,7 +77,8 @@
         {% if row.reason %}<small class="cheap">Check first: {{ row.reason }}</small>{% endif %}
       </th>
       {% if result.show_prices %}
-      <td class="money">{% if row.price %}<b>{{ row.price }}</b>{% endif %}
+      <td class="money" {% if row.price %}data-amount="{{ row.amount }}" data-currency="{{ row.currency }}"{% endif %}>{% if row.price %}<b>{{ row.price }}</b>{% endif %}
+        {% if row.budget %}<small class="cheap">{{ row.budget }}</small>{% endif %}
         <small>{% if not row.price %}No price found{% elif row.is_lowest %}Lowest price{% elif row.more %}{{ row.more }} more{% elif row.group == 2 %}Sold out{% elif row.group %}Not compared{% endif %}</small></td>
       {% endif %}
       {% if result.show_reviews %}
@@ -91,7 +105,7 @@
                 {% elif row.group == 2 %}(sold out, so not compared)
                 {% elif row.reason %}(not compared: {{ row.reason }}){% endif %}</dd>
               {% endif %}
-              {% if row.mrp and row.mrp != row.price %}<dt>MRP</dt><dd>{{ row.mrp }}</dd>{% endif %}
+              {% if row.mrp and row.mrp != row.price %}<dt>{{ result.list_price }}</dt><dd>{{ row.mrp }}</dd>{% endif %}
               {% if row.match %}<dt>Same product?</dt><dd>{{ row.match }}</dd>{% endif %}
               <dt>Read from</dt><dd>{{ row.source }}</dd>
             </dl>

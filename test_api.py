@@ -2,8 +2,10 @@
 
 import json
 import os
+import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
@@ -14,8 +16,9 @@ django.setup()
 from django.test import Client
 
 import price_compare as pc
-from comparison import api
+from comparison import api, history
 
+history.FILE = Path(tempfile.mkdtemp()) / "test.db"          # made-up prices must never go into your real price history
 URL, TOKEN = "/api/searches/", {"Authorization": "Bearer secret"}
 SEARCH = {"product": "nova x1 pro", "level": "low", "choice": "3"}
 EMPTY = {"product": {"title": "Nova X1 Pro", "is_text": True}, "products": [], "rated": {}, "articles": [], "videos": [],
@@ -59,7 +62,7 @@ class ApiTest(unittest.TestCase):
 
     def test_shop_links(self):
         address = [(None, None, None, "", ("8.8.8.8", 0))]
-        with patch.object(api.socket, "getaddrinfo", return_value=address), patch.object(pc, "compare", return_value=EMPTY) as compare:
+        with patch.object(pc.socket, "getaddrinfo", return_value=address), patch.object(pc, "compare", return_value=EMPTY) as compare:
             for link in ("https://www.shop.example/dp/B0?th=1#a", "https://shop.example", "http://shop.example:8080/a"):
                 self.wait(self.start(product=f" {link} ").json()["id"])
                 self.assertEqual(compare.call_args.args[0], link)
