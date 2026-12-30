@@ -5,11 +5,12 @@ Start the website:  python manage.py runserver      (then open http://127.0.0.1:
 """
 
 import mimetypes
+import os
 
 from django.core.management.utils import get_random_secret_key
 
-DEBUG = True                            # True = show errors on the page. Only for your own computer!
-ALLOWED_HOSTS = []                      # empty + DEBUG = only this computer can open the website
+DEBUG = os.environ.get("DEBUG", "1") == "1"     # on = show errors on the page. Only for your own computer! Server: DEBUG=0
+ALLOWED_HOSTS = os.environ.get("ALLOWED_HOSTS", "").split()     # empty + DEBUG = only this computer can open the website
 SECRET_KEY = get_random_secret_key()    # nobody logs in, so it can be a new one at every start
 
 INSTALLED_APPS = ["django.contrib.staticfiles", "comparison"]
