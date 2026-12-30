@@ -87,6 +87,11 @@ SENTENCES = {       # what the model heard: what we search
     "Rs. 500 watch": "Rs. 500 watch",
     "Levi's 511 jeans": "Levi's 511 jeans",
     "h and m jacket": "h and m jacket",
+    "Rs. 20,000 under a smartphone": "under Rs. 20000 a smartphone",
+    "20,000K under headphone": "under 20000 headphone",
+    "phone above 10000 under 20000": "phone above 10000 under 20000",
+    "4K TV": "4K TV",
+    "5000 under armour shoes": "5000 under armour shoes",
     "2 x 4 wood": "2 x 4 wood",
     "": "",
 }
@@ -106,7 +111,8 @@ def make_wav(seconds=1.0, loud=0.5, rate=16000, channels=1, width=2):
 
 class FakeModel:
     """Says always the same. Remembers how it was called."""
-    def __init__(self, text="", slow=0):
+    def __init__(self, text="", slow=0, repeats=False):
+        self.repeats = repeats
         self.text, self.slow, self.calls, self.running, self.most = text, slow, [], 0, 0
 
     def transcribe(self, sound, **settings):
@@ -115,7 +121,7 @@ class FakeModel:
         self.most = max(self.most, self.running)
         time.sleep(self.slow)
         self.running -= 1
-        return iter([SimpleNamespace(text=" " + self.text)]), None
+        return iter([SimpleNamespace(text=" " + self.text, compression_ratio=9 if self.repeats and settings["hotwords"] else 1)]), None
 
 
 def error_of(wav_bytes, model=None):
@@ -169,8 +175,16 @@ def test_hear():
     with patch.dict(voice.loaded, {"model": model}):
         assert voice.hear(make_wav(), "IN") == "oneplus 13 under 50000"
         voice.hear(make_wav(), "US")
-    assert model.calls[0]["language"] == "en" and model.calls[0]["vad_filter"]
+    assert model.calls[0]["task"] == "translate" and "language" not in model.calls[0] and model.calls[0]["max_new_tokens"] < 100
     assert "boAt" in model.calls[0]["hotwords"] and "boAt" not in model.calls[1]["hotwords"]
+
+
+def test_model_repeats_a_brand():
+    """Then it listens once more, without the names of the brands."""
+    model = FakeModel("samsung phone", repeats=True)
+    with patch.dict(voice.loaded, {"model": model}):
+        assert voice.hear(make_wav()) == "samsung phone"
+    assert [bool(call["hotwords"]) for call in model.calls] == [True, False]
 
 
 def test_dollar_sign():

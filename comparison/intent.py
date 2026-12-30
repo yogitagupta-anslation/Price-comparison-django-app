@@ -17,7 +17,7 @@ from datetime import date
 import dateparser
 from rapidfuzz import fuzz, process
 
-from comparison import countries
+from comparison import countries, languages
 
 # =====================================================================
 # WORD LISTS
@@ -100,7 +100,7 @@ MIN_CUES = r"above|over|(?:more|greater|higher) than|at least|min(?:imum)?(?: pr
 AFTER_MAX = r"or (?:less|below|under)|max(?:imum)?|budget|ke andar|ke under|ke niche|ke neeche|se kam|se niche|tak"
 AFTER_MIN = r"or (?:more|above)|and above|se zyada|se jyada|se upar|ke upar"
 RANGE = re.compile(rf"(?<![\w.-])(?P<cue>between|from|(?:price )?range(?: of)?|budget(?: of)?)?\s*(?P<low>{FIRST_AMOUNT})\s*(?:-|–|to|and|se)"
-                   rf"\s*(?P<high>{AMOUNT})(?:\s+ke beech)?", re.I)
+                   rf"\s*(?P<high>{AMOUNT})(?:\s+(?:ke beech|tak)\b)?", re.I)
 AROUND = re.compile(rf"(?<!\w)(?:around|about|approx(?:imately)?|roughly|near(?:ly)?|~)\s*(?P<amount>{AMOUNT})", re.I)
 MAXIMUM = re.compile(rf"(?<!\w)(?:for )?(?P<cue>{MAX_CUES})\s*(?P<amount>{AMOUNT})|(?<![\w.-])(?P<amount2>{AMOUNT})\s*(?:{AFTER_MAX})\b", re.I)
 MINIMUM = re.compile(rf"(?<!\w)(?:for )?(?P<cue>{MIN_CUES})\s*(?P<amount>{AMOUNT})|(?<![\w.-])(?P<amount2>{AMOUNT})\s*(?:{AFTER_MIN})\b", re.I)
@@ -138,6 +138,7 @@ POLITE = re.compile(r"^(?:(?:hi|hello|hey|please|pls|can you|could you|i am|i'm|
                     r"(?:i|we)(?= (?:want|need|would)))[\s,]+)*"
                     r"(?:(?:want|need|wants|would like|looking for|look for|searching for|search for|search|"
                     r"show|find|get|buy|give|to buy)\s+)*(?:me\s+)?(?:(?:a|an|the|some|ek)\s+)?", re.I)
+WANT = re.compile(r"^(?:(?:hi|hello|hey|please)\W+)*(?:(?:i|we) (?:want|need|would like)|(?:i am |i'm |im )?looking for|show me|mujhe)\b", re.I)
 START = re.compile(r"^(?P<word>best|good|top(?: \d{1,2})?|suggest|recommend|which|what'?s?|cheap|affordable|budget(?: friendly)?|acch?a|acch?i)\s+(?:is the best |are the best |is best )?"
                    r"(?:me\s+)?(?:(?:a|an|the|some)\s+)?(?:(?:best|good|top|nice|cheap)\s+)?", re.I)
 BOOK_NAMES = re.compile(r"^(?:around the world in|learn .+ in \d+ days|born in the usa|once upon a time in|the price of salt|harvard business review|"
@@ -264,7 +265,7 @@ def cut_range(text, wish, lowest):
             low, times = low * high_times, high_times
         currency = currency or high_currency
         is_and = re.search(r"\sand\s", match.group(), re.I)
-        if low < lowest or high <= low or is_and and not match["cue"]:
+        if low < lowest or high <= low or is_and and not (match["cue"] or "ke beech" in match.group().lower()):
             continue
         if not (match["cue"] or currency or times > 1):                     # only two numbers: is it really a price?
             years = 1990 <= low and high <= 2040
@@ -544,6 +545,8 @@ def understand(text, country="IN"):
     link = get_link(text)
     if link:
         return finish(wish, countries.get(country), "link", link)
+    if len(text) <= LONGEST_WISH:
+        text = languages.to_english(text)
     if len(text) > LONGEST_WISH or BOOK_NAMES.search(text):
         return finish(wish, countries.get(country), "product", text)
 
@@ -569,7 +572,8 @@ def understand(text, country="IN"):
     gift = find_gift(polite, wish, has_cue)
     if gift:
         return finish(wish, country, "discover", gift)
-    if has_cue or not polite or is_wish(polite):
+    asks = WANT.search(rest) and find_category(polite) and not has_model(polite) and not is_version(polite)       # "i want a camera phone"
+    if has_cue or asks or not polite or is_wish(polite):
         return pick_product(polite, wish, country)
     return finish(wish, country, "product", text)
 

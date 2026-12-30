@@ -312,7 +312,7 @@ async function listen() {
   closeAnswers();
   recording = {};                                // the browser asks for the microphone now
   showMic(true);
-  showHint(`Listening... It stops by itself when you are silent. ${usesServer ? "Your voice stays on this server." : "Your browser may use its own speech service."}`);
+  showHint(`Listening${usesServer ? ", in any language" : ""}... It stops by itself when you are silent. ${usesServer ? "Your voice stays on this server." : "Your browser may use its own speech service."}`);
   const text = await readVoice().catch(error => showProblem(error.message));
   recording = null;
   showMic(false);

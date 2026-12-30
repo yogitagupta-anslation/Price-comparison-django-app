@@ -1,5 +1,6 @@
 """
 Voice search: a short sound clip becomes text. It runs on this computer (free, no API), with faster-whisper.
+You can speak Hindi, Hinglish, English, Arabic and many more languages: the model finds the language itself and writes English.
 
     voice.is_ready()             True when the package and the model are here
     voice.hear(wav_bytes)        "iphone 16 128GB under 20000", or VoiceError with a simple sentence for the page
@@ -25,6 +26,7 @@ MAX_BYTES = 600_000
 MAX_SECONDS = 15
 SILENCE = 0.003             # quieter than this everywhere = nobody spoke (1 = the loudest possible)
 WAIT_SECONDS = 30           # how long a clip waits for the clip before it
+LONGEST_ANSWER = 60         # in parts of words. A search is short, so more is a mistake of the model
 NOTHING = "I heard nothing. Please try again."
 
 # The model writes these names correctly, because we tell it that they may come
@@ -85,6 +87,16 @@ def read_wav(wav_bytes):
     return np.frombuffer(data[:len(data) // 2 * 2], dtype="<i2").astype(np.float32) / 32768
 
 
+def listen(sound, brands):
+    """The model writes English words, whatever language you speak."""
+    settings = dict(task="translate", vad_filter=True, temperature=0, condition_on_previous_text=False, max_new_tokens=LONGEST_ANSWER)
+    for names in (brands, None):
+        parts = list(get_model().transcribe(sound, hotwords=names, **settings)[0])          # the real work happens here
+        if all(part.compression_ratio < 2.4 for part in parts):
+            break                       # above 2.4 it only repeats a brand: "Samsung Galaxy S25 Samsung Galaxy S25 ...". Then without the names
+    return " ".join(part.text.strip() for part in parts)
+
+
 def hear(wav_bytes, country="IN"):
     """The spoken words of a WAV clip, already in shop style."""
     sound = read_wav(wav_bytes)
@@ -93,9 +105,7 @@ def hear(wav_bytes, country="IN"):
     if not hear_lock.acquire(timeout=WAIT_SECONDS):
         raise VoiceError("Many people are speaking now. Please try again.")
     try:
-        parts, _ = get_model().transcribe(sound, language="en", vad_filter=True, temperature=0, condition_on_previous_text=False,
-                                          hotwords=BRANDS + COUNTRY_BRANDS.get(country, ""))
-        text = " ".join(part.text.strip() for part in parts)        # the real work happens in this loop
+        text = listen(sound, BRANDS + COUNTRY_BRANDS.get(country, ""))
     except VoiceError:
         raise
     except Exception as error:
@@ -198,6 +208,8 @@ BEFORE = (      # (find, replace) before the numbers are read
     (r"(?<=\d),(?=\d{2,3}\b)", ""),                                 # 20,000 -> 20000
     (rf"\b({'|'.join(TENS)})-(?=({NUMBER_WORDS})\b)", r"\1 "),      # twenty-eight
     (r"\bi phone\b", "iphone"),
+    (r"(?<=\d\d),?000 ?k\b", "000"),                               # "bees hazaar ke" -> "20000K"
+    (r"^((?:rs\.? ?|₹)?\d{4,}(?: rupees)?) under (?!rs|[\d₹$£]|armou?r)", r"under \1 "),       # Hindi order: "20000 under phone"
     (r"\bplay station\b", "playstation"),
     (r"\b(one|1) plus\b(?! (one|1)\b)", "oneplus"),
     (r"\b(four|4) k\b", "4k"), (r"\b(eight|8) k\b", "8k"), (r"\b(four|4) g\b(?! b\b)", "4g"), (r"\b(five|5) g\b(?! b\b)", "5g"),

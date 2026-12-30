@@ -34,9 +34,9 @@ python price_compare.py "iphone 18 pro" medium 3 US
 | Way | What happens |
 |---|---|
 | Link | finds the same product in other shops |
-| Text | a name, or a sentence: `best phone under 20000`, `cheapest iphone 16 in dubai`, `reviews of sony wh-1000xm5`, `s24 vs iphone 15` |
+| Text | a name, or a sentence: `best phone under 20000`, `cheapest iphone 16 in dubai`, `reviews of sony wh-1000xm5`, `s24 vs iphone 15`. Also Hinglish, Hindi and Arabic: `20 हजार के अंदर अच्छा फोन` |
 | Image | only level ultra. Barcode, text on the box and Google Lens (SerpApi) suggest products, you choose one |
-| Voice | your words appear in the box, you correct them and press Enter |
+| Voice | speak English, Hindi, Hinglish, Arabic or another language. The words appear in English in the box, you correct them and press Enter |
 
 | Level | What it uses |
 |---|---|
@@ -98,6 +98,7 @@ python test_keys.py
 python test_intent.py
 python test_image.py
 python test_voice.py
+python test_languages.py
 python -m unittest test_api test_developer test_assistant test_history
 ```
 
