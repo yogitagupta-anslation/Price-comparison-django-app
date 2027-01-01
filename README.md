@@ -87,6 +87,11 @@ Send the header `Authorization: Bearer <API_TOKEN>`. New in `result`:
   `days`, `since`, `currency`, and `shops` with the points of each shop. A point is `{"date": "2026-12-30", "price": 22999, "text": "₹22,999", "shop": "croma.com"}`.
   With `days` = 1 there is only today's price, so it is not a line yet.
 
+- `unread`: shops without a price. `refused` = `true`: the shop does not allow programs to read its page.
+
+**Send `X-Visitor` too:** the address or any id of the visitor on your website. Then one visitor (or bot) can do only 10 searches, 10 photos,
+20 recordings and 20 suggestions in an hour. More gives the error 429 with a text that you can show. Without this header there is no limit per visitor.
+
 One word like `shoes` gives the error 422 with a text that you can show.
 
 ## Put the API online
@@ -94,6 +99,21 @@ One word like `shoes` gives the error 422 with a text that you can show.
 The `Dockerfile` has everything. The server needs about 2 GB of memory and a disk for `/data` (else the price history is lost at
 every restart). Set there: `API_TOKEN` (a long secret), `ALLOWED_HOSTS` (the name of the server, like `api.example.com`) and your API
 keys from `.env.local`. Never copy the file `.env.local` itself. Only the API is online then, the page and the developer page stay off.
+
+## Limits and blocked shops
+
+- `comparison/limits.py`: how much one visitor may do in an hour. You on your own computer have no limit.
+- Every API is called at most 50 times a day, for all visitors together. Change it with `DAILY_API_CALLS` in `.env.local`, then restart.
+- `comparison/blocked.py`: a shop that refuses us in 2 searches is left alone for 3 days. Its price can still come from an API.
+
+## Good manners
+
+`comparison/polite.py` has the rules for every shop page and article that we open, so shops have less reason to block us:
+
+- One page at a time from each shop, with a pause of 1 second (or longer, if the shop asks for it in robots.txt).
+- A shop says "too many requests" (429): we wait as long as it asks. Longer than 10 seconds = no more visits until that time is over.
+- A page that we read in the last 3 hours is not read again (`page_cache.db`). `PAGE_HOURS = 0` turns this off.
+- Pages that robots.txt closes to programs are not opened.
 
 ## Test
 
@@ -105,7 +125,7 @@ python test_intent.py
 python test_image.py
 python test_voice.py
 python test_languages.py
-python -m unittest test_api test_developer test_assistant test_history
+python -m unittest test_api test_developer test_assistant test_history test_limits test_polite
 ```
 
 ## Credits

@@ -13,13 +13,15 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import price_compare as pc
-from comparison import countries, rates, reviews, scrapers
+from comparison import blocked, countries, polite, rates, reviews, scrapers
 from comparison import search_apis as apis
 
 pc.DEBUG = False        # do not print the steps while testing
 TEST_FOLDER = Path(tempfile.mkdtemp())
 pc.CACHE_FILE = TEST_FOLDER / "search_cache.json"       # never touch the real files
 scrapers.SHOPS_FILE = TEST_FOLDER / "known_shops.json"
+blocked.FILE = TEST_FOLDER / "blocked_shops.json"
+polite.FILE, polite.PAUSE, polite.load_robots = Path(tempfile.mkdtemp()) / "pages.db", 0, lambda url: polite.Protego.parse("")      # no internet, no waiting
 scrapers.MEMORY_FILE = TEST_FOLDER / "price_places.db"
 rates.RATES_FILE = TEST_FOLDER / "exchange_rates.json"
 

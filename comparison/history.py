@@ -46,7 +46,7 @@ TRACKING = re.compile(r"^(utm_.*|.*clid|gad_.*|gbraid|wbraid|_gl|srsltid|ref|ref
 
 # These links name one exact version, so the size and colour in the title are not needed
 EXACT_LINK = re.compile(r"/dp/\w{10}$|[?&](pid|variant)=")
-STOP_SIGNS = ("refused", "anti-bot", "website error", "too slow", "connection failed")       # then we leave this shop alone today
+STOP_SIGNS = ("refused", "anti-bot", "website error", "too slow", "connection failed", "the shop asked")       # then we leave this shop alone today
 
 
 # =====================================================================

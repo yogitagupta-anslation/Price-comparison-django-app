@@ -18,7 +18,7 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 
 import price_compare as pc
-from comparison import assistant, countries, history, services
+from comparison import assistant, countries, history, limits, services
 
 API_TOKEN = os.environ.get("API_TOKEN", "")
 MAX_WAITING = 4                 # searches run one after the other, so more than this would wait too long
@@ -40,6 +40,11 @@ def is_allowed(request):
     return hmac.compare_digest(request.headers.get("Authorization", "").encode(), f"Bearer {API_TOKEN}".encode())
 
 
+def visitor_of(request):
+    """Who uses the other website. Without this header we do not know it, then only the daily limit of the APIs helps."""
+    return request.headers.get("X-Visitor", "").strip()[:100]
+
+
 def to_json(result, choice, budget=(None, None)):
     """The same as on the page, but links are plain addresses and not HTML."""
     page = services.prepare(result, choice, budget)
@@ -48,7 +53,9 @@ def to_json(result, choice, budget=(None, None)):
     if page["your_link"]:
         page["your_link"]["link"] = result["your_link"]["url"]
     page["price_history"] = history.for_products(result["products"]) if page["show_prices"] else None
-    page["unread"] = [{"url": url, "name": pc.site_name(url)} for url in result["unread"]]
+    refused = result.get("refused", ())
+    page["unread"] = [{"url": url, "name": pc.site_name(url), "refused": pc.site_name(url) in refused} for url in result["unread"]]
+    del page["refused"]                             # here it is a part of "unread"
     return page
 
 
@@ -115,6 +122,10 @@ def start(request):
             return JsonResponse({"id": same}, status=202)
         if sum(job["status"] == "running" for job in jobs.values()) >= MAX_WAITING:
             return error("Many people are searching right now. Please try again in a minute.", 429)
+        try:
+            limits.check(visitor_of(request), "search")
+        except limits.TooMany as problem:
+            return error(str(problem), 429)
         key = secrets.token_urlsafe(16)
         job = jobs[key] = {"status": "running", "messages": [], "runs": False, "question": question}
     Thread(target=run, args=(job, product, level, choice, country, budget), daemon=True).start()
@@ -137,13 +148,17 @@ def progress(request, key):
 # =====================================================================
 # BEFORE A SEARCH: the same helpers as on the page (assistant.py). Send a normal form (multipart/form-data)
 # =====================================================================
-def answer(request, function, *question):
+def answer(request, function, *question, limit=None):
     if not is_allowed(request):
         return error("Wrong or missing token.", 401)
     if request.method != "POST":
         return error("Send a POST request.", 405)
     try:
+        if limit:
+            limits.check(visitor_of(request), limit)
         return JsonResponse(function(*question))
+    except limits.TooMany as problem:
+        return error(str(problem), 429)
     except assistant.Problem as problem:
         return error(str(problem), 422)
 
@@ -160,13 +175,13 @@ def understand(request):
 
 @csrf_exempt
 def suggest(request):
-    return answer(request, assistant.suggest, *read(request, "product", "country", "level", "category"))
+    return answer(request, assistant.suggest, *read(request, "product", "country", "level", "category"), limit="suggest")
 
 
 @csrf_exempt
 def recognise(request):
     photo = request.FILES.get("photo") if is_allowed(request) else None
-    return answer(request, assistant.recognise, photo, *read(request, "country", "level"))
+    return answer(request, assistant.recognise, photo, *read(request, "country", "level"), limit="recognise")
 
 
 @csrf_exempt
@@ -174,4 +189,4 @@ def hear(request):
     sound = request.FILES.get("sound") if is_allowed(request) else None
     if sound and sound.size > 600_000:
         return error("This recording is too long.", 422)
-    return answer(request, lambda: {"text": assistant.hear(sound.read() if sound else b"", *read(request, "country"))})
+    return answer(request, lambda: {"text": assistant.hear(sound.read() if sound else b"", *read(request, "country"))}, limit="hear")

@@ -79,6 +79,7 @@
       {% if result.show_prices %}
       <td class="money" {% if row.price %}data-amount="{{ row.amount }}" data-currency="{{ row.currency }}"{% endif %}>{% if row.price %}<b>{{ row.price }}</b>{% endif %}
         {% if row.budget %}<small class="cheap">{{ row.budget }}</small>{% endif %}
+        {% if row.from_google %}<small>Price from Google, can be a little old</small>{% endif %}
         <small>{% if not row.price %}No price found{% elif row.is_lowest %}Lowest price{% elif row.more %}{{ row.more }} more{% elif row.group == 2 %}Sold out{% elif row.group %}Not compared{% endif %}</small></td>
       {% endif %}
       {% if result.show_reviews %}
@@ -132,6 +133,7 @@
 {% if result.show_prices %}
 <div class="notes">
   {% if result.unread %}<p>{% include "comparison/icon.html" with name="warning" target="p" %} <span>We could not read these shops, so look there yourself: {% for link in result.unread %}{{ link }}{% if not forloop.last %}, {% endif %}{% endfor %}</span></p>{% endif %}
+  {% if result.refused %}<p>{% include "comparison/icon.html" with name="warning" target="p" %} <span>These shops do not allow programs to read their prices, so look there yourself: {% for link in result.refused %}{{ link }}{% if not forloop.last %}, {% endif %}{% endfor %}</span></p>{% endif %}
   {% for note in result.notes %}<p>{% include "comparison/icon.html" with name="clock" target="p" %} <span>{{ note }}</span></p>{% endfor %}
 </div>
 {% endif %}

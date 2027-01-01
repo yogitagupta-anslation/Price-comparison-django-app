@@ -39,6 +39,7 @@ ROOT = Path(__file__).parent.parent         # the project folder
 KEYS_FILE = ROOT / ".env.local"
 HITS_FILE = ROOT / "api_hits.json"          # how often we called each API
 INDIA = countries.get("IN")
+DAILY_CALLS = 50                            # of each API, for all visitors together. Another number: DAILY_API_CALLS in .env.local
 MAX_KEYS = 9                                # keys for one API
 
 # THE ROTATION RULE. These providers forbid or limit several accounts for one user. So if the credits of a key are over,
@@ -160,6 +161,30 @@ def add_hit(api, code=""):
         if code:
             of_key = key_info(code)["hits"]
             change_key(code, hits={**of_key, month: of_key.get(month, 0) + 1})
+
+
+def today_file():
+    return HITS_FILE.with_name("api_hits_today.json")
+
+
+def hits_today(api):
+    return read_file(today_file()).get(time.strftime("%Y-%m-%d"), {}).get(api, 0)
+
+
+def calls_per_day():
+    limit = read_key("DAILY_API_CALLS")
+    return int(limit) if limit.isdecimal() else DAILY_CALLS
+
+
+def take_call(api):
+    """Count one call of today. False = this API was already used enough today, so some credits stay for tomorrow."""
+    with files_lock:
+        today = time.strftime("%Y-%m-%d")
+        hits = read_file(today_file()).get(today, {})
+        if hits.get(api, 0) >= calls_per_day():
+            return False
+        write_file(today_file(), {today: {**hits, api: hits.get(api, 0) + 1}})
+        return True
 
 
 def load_state():
@@ -590,6 +615,9 @@ def try_key(api, query, slot, log, again=True):
     name, function, needed_keys = api
     keys = slot_keys(needed_keys, slot)
     title = f"[API: {name}] {query}\n   " + (f" Key {slot}:" if slot > 1 else "")
+    if not take_call(name):
+        log(f"{title} Skipped: the limit for today is reached.")
+        return [], "limit"
     add_hit(name, fingerprint(keys))
     try:
         with use_slot(slot):
@@ -649,6 +677,13 @@ def run_group(group, query, log, use_all=False, country="IN"):
         if results:
             return [(name, results)]
     return []
+
+
+def limited_today(apis):
+    """['Serper'] = the APIs of this level that we may not call any more today. apis = like in find_offers()"""
+    groups = {**PRICE_GROUPS, "Web search": WEB_GROUP}
+    used = {api[0] for name, names in apis.items() for api in pick_apis(groups[name], names) if is_on(api[2])}
+    return sorted(name for name in used if hits_today(name) >= calls_per_day())
 
 
 def find_offers(query, apis, log=print, use_all=False, country="IN"):

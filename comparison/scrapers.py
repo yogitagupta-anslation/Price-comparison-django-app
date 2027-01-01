@@ -20,13 +20,13 @@ import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlencode, urljoin, urlparse
 
 ROOT = Path(__file__).parent.parent         # the project folder, where price_compare.py is
 if __name__ == "__main__":                  # crawl() starts this file again, then Python must know the project folder
     sys.path[0] = str(ROOT)
 
-from comparison import countries            # noqa: E402
+from comparison import countries, polite    # noqa: E402
 
 # =====================================================================
 # WHICH LIBRARIES EACH LEVEL USES
@@ -243,14 +243,22 @@ def search_one_shop(site, name, headers):
     try:
         with mechanicalsoup.StatefulBrowser(soup_config={"features": "lxml"}) as browser:
             browser.session.headers.update(headers)
-            if not browser.open(f"https://{site}", timeout=8).ok or not browser.page:
+            home = f"https://{site}/"
+            if polite.find_problem(home):
                 return "", ""
+            with polite.turn(home):
+                if not browser.open(home, timeout=8).ok or not browser.page:
+                    return "", ""
             for form in browser.page.select("form"):
                 box = form.select_one(SEARCH_BOXES)
                 if box and box.get("name"):
                     browser.select_form(form)
                     browser[box["name"]] = name
-                    reply = browser.submit_selected(timeout=8)
+                    results = f"{urljoin(browser.url, form.get('action') or '')}?{urlencode({box['name']: name})}"
+                    if polite.find_problem(results):            # many shops close their search to programs
+                        return "", ""
+                    with polite.turn(results):
+                        reply = browser.submit_selected(timeout=8)
                     return (reply.text, reply.url) if reply.ok else ("", "")
     except Exception:               # slow shop, broken form, no connection ...
         pass
@@ -344,11 +352,13 @@ def crawl_with_crawlee(start_links, product):
             html, url = await context.page.content(), context.page.url
             if pc.find_block(html):
                 return
-            if context.request.user_data.get("is_product"):
+            links = context.request.user_data.get("next")
+            if links is None:                                   # the start page: a list of products
+                links = find_product_links(html, url, product)[:2]
+            else:
                 pages[url] = html
-                return
-            await context.add_requests([Request.from_url(link, user_data={"is_product": True})
-                                        for link in find_product_links(html, url, product)[:2]])
+            if links:                                           # one after the other, so a shop never gets two visits at once
+                await context.add_requests([Request.from_url(links[0], user_data={"next": list(links[1:])})])
 
         try:
             await asyncio.wait_for(crawler.run(start_links), CRAWL_SECONDS)

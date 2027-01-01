@@ -31,6 +31,7 @@
 
   <form method="post" autocomplete="off" data-voice="{{ voice_ready|yesno:'yes,no' }}">
     {% csrf_token %}{{ form.min_price }}{{ form.max_price }}
+    <div class="hidden" aria-hidden="true">{{ form.trap }}</div>
     <fieldset class="methods">
       <legend class="hidden">How do you want to search?</legend>
       {% for value, text in methods %}

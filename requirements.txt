@@ -10,6 +10,8 @@ Scrapy==2.20.0
 scrapling==0.5.4
 crawlee[playwright]==1.11.9
 MechanicalSoup==1.4.0
+# Reads robots.txt
+protego==0.7.0
 parsel==1.12.1
 selectolax==1.0.2
 pyquery==2.1.0

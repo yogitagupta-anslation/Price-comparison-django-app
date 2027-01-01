@@ -16,9 +16,10 @@ django.setup()
 from django.test import Client
 
 import price_compare as pc
-from comparison import api, history
+from comparison import api, blocked, history
 
 history.FILE = Path(tempfile.mkdtemp()) / "test.db"          # made-up prices must never go into your real price history
+blocked.FILE = Path(tempfile.mkdtemp()) / "blocked.json"
 URL, TOKEN = "/api/searches/", {"Authorization": "Bearer secret"}
 SEARCH = {"product": "nova x1 pro", "level": "low", "choice": "3"}
 EMPTY = {"product": {"title": "Nova X1 Pro", "is_text": True}, "products": [], "rated": {}, "articles": [], "videos": [],
@@ -76,7 +77,7 @@ class ApiTest(unittest.TestCase):
         with patch.object(pc, "compare", return_value=EMPTY):
             answer = self.wait(self.start().json()["id"])
         self.assertEqual(answer["status"], "done")
-        self.assertEqual(answer["result"]["unread"], [{"url": "https://shop.example/a?b=1&c=2", "name": "shop.example"}])
+        self.assertEqual(answer["result"]["unread"], [{"url": "https://shop.example/a?b=1&c=2", "name": "shop.example", "refused": False}])
 
     def test_page_that_cannot_be_read(self):
         with patch.object(pc, "compare", return_value=None):

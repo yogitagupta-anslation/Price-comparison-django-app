@@ -20,10 +20,12 @@ from django.test import Client
 
 import developer as dev
 import price_compare as pc
-from comparison import history, reviews, scrapers, services
+from comparison import blocked, history, polite, reviews, scrapers, services
 from comparison import search_apis as apis
 
 history.FILE = Path(tempfile.mkdtemp()) / "test.db"          # made-up prices must never go into your real price history
+blocked.FILE = Path(tempfile.mkdtemp()) / "blocked.json"
+polite.FILE, polite.PAUSE, polite.load_robots = Path(tempfile.mkdtemp()) / "pages.db", 0, lambda url: polite.Protego.parse("")      # no internet, no waiting
 
 os.environ["DJANGO_SETTINGS_MODULE"] = "config.settings"
 django.setup()

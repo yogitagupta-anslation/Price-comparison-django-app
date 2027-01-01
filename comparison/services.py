@@ -75,6 +75,12 @@ def sort_group(item):
     return 0 if is_sure(item) else 1
 
 
+def read_from(item):
+    """Where the price comes from, in simple words."""
+    group, source = item.get("group"), item.get("source", "Website")
+    return f"{group} (by {source}), not the page of the shop" if group else source
+
+
 def check_budget(price, budget):
     """budget = (lowest, highest), each can be None. '' = fine, or no budget."""
     low, high = budget
@@ -115,7 +121,8 @@ def make_row(item, rated, lowest, budget=(None, None)):
     opinion = rated.get(name, {})
     return {
         "shop": name, "url": item["url"] if is_website(item["url"]) else "", "link": make_link(item["url"], name),
-        "title": item["title"], "image": item.get("image", ""), "stock": item.get("stock", "Unknown"), "source": item.get("source", "Website"),
+        "title": item["title"], "image": item.get("image", ""), "stock": item.get("stock", "Unknown"), "source": read_from(item),
+        "from_google": bool(item["price"]) and item.get("group") in ("Google Shopping", "Web search"),
         "match": item.get("match", ""), "reason": item["reason"] if item.get("match") == "Check details" else "",
         "price": money(price, currency), "mrp": money(item.get("mrp"), currency),
         "is_lowest": is_sure(item) and price == lowest,
@@ -145,6 +152,7 @@ def prepare(result, choice, budget=(None, None)):
         rows.sort(key=lambda row: -row["rating_count"])                     # most ratings first
     else:
         rows.sort(key=lambda row: (row["group"], float(row["amount"])))     # lowest price first
+    refused = [url for url in result["unread"] if pc.site_name(url) in result.get("refused", ())]
     score, total, _ = reviews.overall_rating(rated)
     return {
         "title": result["product"]["title"], "image": pick_photo(result), "show_prices": choice != "2", "show_reviews": choice != "1", "rows": rows,
@@ -158,7 +166,8 @@ def prepare(result, choice, budget=(None, None)):
         "cards": len(comments) + len(articles) + len(videos),
         "notes": (budget_note([item["price"] for item in sure], budget, country.currency) if choice != "2" else [])
                  + pc.make_notes(result["product"]),
-        "unread": [make_link(url, pc.site_name(url)) for url in result["unread"]],
+        "unread": [make_link(url, pc.site_name(url)) for url in result["unread"] if url not in refused],
+        "refused": [make_link(url, pc.site_name(url)) for url in refused],
     }
 
 

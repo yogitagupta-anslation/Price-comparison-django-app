@@ -54,7 +54,7 @@ from playwright.sync_api import sync_playwright
 from rich.console import Console
 from rich.table import Table
 
-from comparison import countries, reviews, scrapers, search_apis
+from comparison import blocked, countries, polite, reviews, scrapers, search_apis
 
 # =====================================================================
 # SETTINGS (change these)
@@ -87,8 +87,9 @@ FASHION_WORDS = {       # without the last s: 'jean' also finds 'jeans'
 }
 
 CACHE_FILE = Path(__file__).with_name("search_cache.json")
-CACHE_HOURS = 3         # reuse search results for this long (prices are never reused)
+CACHE_HOURS = 3         # reuse search results for this long (pages with prices: see PAGE_HOURS in comparison/polite.py)
 
+DOWNLOADS = 16          # fast downloads at the same time. Many of them wait, because each shop gets only one visit at a time
 BROWSER_TABS = 4        # browser pages to open at the same time
 BRAND_SHOPS = {"nike", "adidas", "puma", "reebok", "asics"}       # their links do not say the brand
 
@@ -337,9 +338,26 @@ def is_gone(url, real_url):
 
 
 def download_fast(url, country="IN"):
-    """Download a page without running JavaScript. Tries again once if it is slow."""
+    """Download a page without running JavaScript, with good manners: see polite.py"""
+    html = polite.saved_page(url, country)
+    if html:
+        return html, ""
+    problem = polite.find_problem(url)
+    if problem:
+        return "", problem
+    with polite.turn(url):
+        problem = polite.find_problem(url)          # the shop can have asked us to wait just now
+        if not problem:
+            html, problem = download_now(url, country)
+    if html:
+        polite.save_page(url, country, html)
+    return html, problem
+
+
+def download_now(url, country="IN"):
+    """Tries again once if the shop is slow, or if it asks us to wait a moment."""
     problem = ""
-    for _ in range(2):
+    for is_first in (True, False):
         try:
             reply = requests.get(url, headers=make_headers(country), timeout=(5, 8), hooks=ONLY_PUBLIC)      # connect, read
         except requests.Timeout:
@@ -347,6 +365,11 @@ def download_fast(url, country="IN"):
             continue
         except (requests.RequestException, ValueError):         # ValueError = a broken link
             return "", "connection failed"
+        if polite.asks_to_wait(reply):
+            problem = polite.ASKED_TO_WAIT
+            if polite.wait(url, reply, again=is_first):
+                continue
+            break
         if reply.status_code >= 500:
             problem = f"website error {reply.status_code}"
             continue
@@ -362,10 +385,10 @@ def download_fast(url, country="IN"):
 
 
 def download_many_fast(links, country="IN", early=None):
-    """Download many pages, 8 at the same time. Returns {link: (html, problem)}.
+    """Download many pages, 16 at the same time but only one of each shop. Returns {link: (html, problem)}.
     early = the downloads that started during the search, see EarlyDownloads."""
     started = early.started if early else {}
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=DOWNLOADS) as pool:
         return dict(zip(links, pool.map(lambda link: started[link].result() if link in started else download_fast(link, country), links)))
 
 
@@ -374,12 +397,14 @@ class EarlyDownloads:
     def __init__(self, product, level):
         self.product, self.links_per_site, self.country = product, level["links_per_site"], country_of(product).code
         self.shops, self.started, self.lock = {}, {}, Lock()
-        self.pool = ThreadPoolExecutor(max_workers=8)
+        self.pool = ThreadPoolExecutor(max_workers=DOWNLOADS)
+        self.closed = blocked.shops()               # they do not want us, see blocked.py
 
     def add(self, results):
         with self.lock:                             # both search engines call this
             add_results(self.shops, results, self.product, self.links_per_site)
-            for link in [link for links in self.shops.values() for link in links if link not in self.started]:
+            for link in [link for links in self.shops.values() for link in links
+                         if link not in self.started and site_name(link) not in self.closed]:
                 self.started[link] = self.pool.submit(download_fast, link, self.country)
 
     def stop(self):
@@ -389,8 +414,15 @@ class EarlyDownloads:
 def open_tab(browser, url, country="IN"):
     """Open a page in a new browser tab. Returns (tab, problem)."""
     tab = browser.new_page(user_agent=HEADERS["User-Agent"], locale=countries.get(country).language)
+    problem = polite.find_problem(url)
+    if problem:
+        return tab, problem
     try:
-        reply = tab.goto(url, timeout=5000, wait_until="commit")
+        with polite.turn(url):
+            reply = tab.goto(url, timeout=5000, wait_until="commit")
+        if reply and reply.status == 429:
+            polite.info_of(url)["rest_until"] = time.time() + 60
+            return tab, polite.ASKED_TO_WAIT
         if reply and reply.url != url and not is_public(reply.url):
             return tab, "refused (private address)"
         return tab, "" if reply and reply.ok else f"refused ({reply.status if reply else 'no reply'})"
@@ -427,7 +459,9 @@ def wait_for_prices(tabs, seconds=5):
 
 def download_many_with_browser(browser, links, country="IN", only_prices=False):
     """Open a few tabs together, wait, then read them all. only_prices = do not wait for the ratings, they often come later."""
-    pages = {}
+    kind = f"{country} browser{' prices' if only_prices else ''}"
+    pages = {link: (html, "") for link in links if (html := polite.saved_page(link, kind))}
+    links = [link for link in links if link not in pages]
     for start in range(0, len(links), BROWSER_TABS):
         tabs = {link: open_tab(browser, link, country) for link in links[start:start + BROWSER_TABS]}
         ready = [tab for tab, problem in tabs.values() if not problem]
@@ -438,6 +472,8 @@ def download_many_with_browser(browser, links, country="IN", only_prices=False):
         for link, (tab, problem) in tabs.items():
             problem = problem or ("product is gone" if is_gone(link, tab.url) else "")
             pages[link] = ("", problem) if problem else read_tab(tab)
+            if pages[link][0]:
+                polite.save_page(link, kind, pages[link][0])
             tab.close()
     return pages
 
@@ -1365,7 +1401,7 @@ def one_link_per_site(links, done):
 def sites_refusing(pages):
     """Websites that do not want us (error 403, CAPTCHA). We do not search or crawl them."""
     return {site_name(link) for link, (html, problem) in pages.items()
-            if problem.startswith(("refused", "anti-bot"))}
+            if problem.startswith(("refused", "anti-bot", polite.ASKED_TO_WAIT))}
 
 
 def read_all_pages(browser, product, shops, level, want_prices, early=None, want_reviews=True):
@@ -1383,9 +1419,15 @@ def read_all_pages(browser, product, shops, level, want_prices, early=None, want
 
     # 1. Fast download
     links = [link for shop_links in shops.values() for link in shop_links]
+    closed = blocked.shops()
+    skipped = [link for link in links if site_name(link) in closed]
+    if skipped:
+        log(f"Not opened, because these shops refuse programs: {', '.join(sorted(set(map(site_name, skipped))))}")
+        links = [link for link in links if link not in skipped]
     log(f"Running fast download of {len(links)} pages...")
     pages = download_many_fast(links, country.code, early)
-    retry, refused = read(pages), sites_refusing(pages)
+    retry, refused = read(pages), sites_refusing(pages) | closed
+    worked = {site_name(link) for link, (html, problem) in pages.items() if html}
 
     # Some pages are a list of products. Open the links to our product (Selectolax).
     list_links = [new for link in retry if pages[link][0] and site_name(link) not in found
@@ -1411,12 +1453,16 @@ def read_all_pages(browser, product, shops, level, want_prices, early=None, want
 
     # 3. Real browser (Playwright). If you only want reviews, a website that gave a rating is already done.
     retry = one_link_per_site(retry, found if want_prices else rated)
+    skipped += [link for link in retry if polite.must_leave(link)]                 # the browser may not open them either
+    retry = [link for link in retry if link not in skipped]
     retry.sort(key=lambda link: (site_name(link) not in country.browser_first, site_name(link) in refused))
     if level["browser_pages"]:
         log(f"\nRunning real browser for {len(retry[:level['browser_pages']])} websites...")
         pages = download_many_with_browser(browser, retry[:level["browser_pages"]], country.code, not want_reviews)
         retry = read(pages) + retry[level["browser_pages"]:]
         refused |= sites_refusing(pages)
+        worked |= {site_name(link) for link, (html, problem) in pages.items() if html}
+        blocked.learn({site_name(link) for link, (html, problem) in pages.items() if blocked.is_refusal(problem)}, worked)
 
     # 4. Crawlers: start at a list of products and follow the links
     for crawler in libraries["crawlers"] if want_prices else []:
@@ -1426,7 +1472,7 @@ def read_all_pages(browser, product, shops, level, want_prices, early=None, want
         read(scrapers.crawl(crawler, start_links, product))
     if want_prices:
         scrapers.save_shops([site for site, item in found.items() if item["match"] != "Check details"], country.code)
-    return list(found.values()), retry, rated
+    return list(found.values()), retry + one_link_per_site(skipped, found), rated
 
 
 OTHER_SOURCES = (*search_apis.PRICE_GROUPS, "another page of this shop")      # not the page of your link
@@ -1537,6 +1583,9 @@ def make_notes(product):
     notes = [f"Prices checked at {time.strftime('%d %b %Y, %I:%M %p')}. "
              "Bank offers, coupons and exchange offers are not included."]
     country = country_of(product)
+    if product.get("read_at"):
+        notes.append(f"We read some of these pages already at {time.strftime('%I:%M %p', time.localtime(product['read_at']))}, "
+                     "so the shops do not get too many visits. Check the price in the shop before you buy.")
     if country.note:
         notes.append(country.note)
     if product.get("foreign_link"):
@@ -1552,6 +1601,8 @@ def make_notes(product):
     elif product.get("is_text"):
         notes.append("You typed a name, so colour, storage or size can differ between shops. "
                      "Add them to the name to compare one exact version.")
+    if product.get("limited"):
+        notes.append(f"Today's limit is reached for: {', '.join(product['limited'])}. So there can be fewer prices until tomorrow.")
     if product.get("is_text"):
         if not get_model_numbers(product["title"]):
             notes.append("Your name has no model number, so these can be DIFFERENT products of this kind. "
@@ -1608,6 +1659,7 @@ def compare(answer, level_name, choice, country="IN"):
     country = where to buy: "IN", "US", "GB" or "AE".
     Returns everything we found, or None if the page of your link could not be read."""
     messages.clear()
+    polite.reused.clear()
     level, country = LEVELS[level_name], countries.get(country).code
     want_prices, want_reviews = choice in ("1", "3"), choice in ("2", "3")
     log(f"Level {level_name}. {'All APIs run together' if level['use_all_apis'] else 'First API that works is used'}:"
@@ -1660,11 +1712,14 @@ def compare(answer, level_name, choice, country="IN"):
     if want_reviews:
         reviews.add_api_ratings(rated, product, offers)
         articles, videos = reviews.sort_miscellaneous(articles, videos, rated, level["articles"])
+    product["read_at"] = min(polite.reused, default=None)
+    product["limited"] = search_apis.limited_today(level["apis"])
     return {
         "product": product,
         "your_link": your_link,         # only if your link is from another country, with its own currency
         "products": sorted(found if product.get("is_text") or your_link else [product] + found, key=sort_key),
         "unread": [link for link in unread if site_name(link) not in priced_shops],     # no price there
+        "refused": blocked.shops(times=1) | {site_name(link) for link in unread if polite.is_closed(link)} | {site_name(product["from_link"]) if product.get("from_link") else ""},      # why we could not read them
         "rated": rated, "articles": articles, "videos": videos,
     }
 

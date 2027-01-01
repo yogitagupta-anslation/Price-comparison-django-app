@@ -2,6 +2,9 @@
 search_cache.json
 __pycache__/
 api_hits.json
+api_hits_today.json
+blocked_shops.json
+page_cache.db*
 exchange_rates.json
 api_keys_state.json
 .env.local.new
