@@ -34,11 +34,11 @@
     <fieldset class="methods">
       <legend class="hidden">How do you want to search?</legend>
       {% for value, text in methods %}
-      <label data-tip="{{ text }}{% if value == "image" %}, only level Ultra{% endif %}"><input type="radio" name="method" value="{{ value }}"{% if value == "text" %} checked{% endif %}>
+      <label data-tip="{{ text }}"><input type="radio" name="method" value="{{ value }}"{% if value == "text" %} checked{% endif %}>
         <svg viewBox="0 0 24 24" aria-hidden="true">{% if value == "link" %}<path d="M9.500 14.500a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.300 1.300m3 2a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.300-1.300"/>
           {% elif value == "text" %}<path d="M5 7V5h14v2M12 5v14m-3 0h6"/>{% elif value == "image" %}<rect x="3" y="5" width="18" height="14" rx="2.500"/><circle cx="8.500" cy="10" r="1.500"/><path d="m4 17 5-4 3 2 4-4 5 5"/>
           {% else %}<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/>{% endif %}</svg>
-        <span>{{ text }}{% if value == "image" %} <small>Ultra</small>{% endif %}</span></label>
+        <span>{{ text }}</span></label>
       {% endfor %}
     </fieldset>
     <div class="bar">

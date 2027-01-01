@@ -41,13 +41,21 @@ class HistoryTest(unittest.TestCase):
     def on(self, day):
         return patch.object(history, "today", return_value=day)
 
+    def test_good_time_to_buy(self):
+        make = lambda prices: [{"date": history.day_before(len(prices) - number), "price": price} for number, price in enumerate(prices)]
+        good = history.describe_points(make([100, 100, 120, 110, 100, 100, 80]))
+        self.assertEqual((good["latest"]["price"], good["percent_below_highest"], good["is_good_time"]), (80, 33.3, True))
+        self.assertFalse(history.describe_points(make([100] * 7))["is_good_time"])
+        self.assertIsNone(history.describe_points(make([100, 80]))["is_good_time"])        # too few days
+
     def test_same_page(self):
         amazon = {history.plain_link(link) for link in (
             "https://www.amazon.in/Sony-WH/dp/B09XS7JWHH/ref=sr_1_1?keywords=sony&th=1", "https://amazon.in/dp/b09xs7jwhh",
             "https://www.amazon.in/gp/product/B09XS7JWHH?tag=abc")}
         self.assertEqual(amazon, {"amazon.in/dp/B09XS7JWHH"})
         self.assertEqual(history.plain_link("https://www.flipkart.com/a/p/itm1?pid=X1&lid=Y&srsltid=Z&utm_source=g"), "flipkart.com/p/itm1?pid=X1")
-        for one, two in (("https://www.flipkart.com/sony/p/itm1?pid=A", "https://flipkart.com/product/p/itm1?pid=A"),
+        for one, two in (("https://dl.flipkart.com/dl/philips-ac0920/p/itm1?pid=A&_appId=CL&ctx=x", "https://www.flipkart.com/philips/p/itm1?pid=A"),
+                         ("https://www.flipkart.com/sony/p/itm1?pid=A", "https://flipkart.com/product/p/itm1?pid=A"),
                          ("https://a.in/products/shoe?variant=1", "https://a.in/collections/all/products/shoe?gad_source=1&gbraid=x&variant=1"),
                          ("https://www.myntra.com/tshirts/hrx/hrx-tee/1700944/buy", "https://www.myntra.com/1700944"),
                          ("https://www.amazon.in/gp/aw/d/B09XS7JWHH", "https://www.amazon.in/dp/B09XS7JWHH")):

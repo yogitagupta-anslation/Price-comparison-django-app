@@ -49,7 +49,7 @@
       <li class="card review" style="--row: {{ forloop.counter0 }}; --score: {{ article.rating|default:0 }}">
         <div class="who">
           <span class="pill"><svg><use href="#icon-paper"/></svg> {{ article.site }}</span>
-          {% if article.rating %}<span><b>{{ article.rating }}</b><small>/5</small></span>{% endif %}
+          {% if article.rating %}<span><b>{{ article.rating }}</b><small>/5</small></span>{% elif article.mood %}<small>{{ article.mood }}</small>{% endif %}
         </div>
         <h4>{{ article.title }}</h4>
         <p>{{ article.summary }}</p>

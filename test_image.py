@@ -28,6 +28,8 @@ apis.requests.request = None                        # a forgotten fake answer gi
 
 SONY = "4548736132566"
 quiet = lambda message: None
+photos.wiki.find = photos.wiki.find_barcode = lambda text: {}            # no internet
+photos.looks.find = lambda *arguments: ("", [])
 
 
 class Upload(io.BytesIO):
@@ -257,6 +259,59 @@ def test_max_five_and_safe_images():
     assert photos.make_candidates([], [], "") == []
 
 
+# ---------- Gemini ----------
+def gemini(name, photo=b"jpeg"):
+    """What vision.ask() says if Gemini answers this. Returns (name, what we sent)."""
+    sent = []
+    text = name if name.startswith("{") else photos.vision.json.dumps({"name": name})
+    reply = {"steps": [{"type": "thought"}, {"type": "model_output", "content": [{"type": "text", "text": text}]}]}
+    with patch.dict(apis.KEYS, {"GEMINI_API_KEY": "test-gemini-key"}), patch.object(apis, "call", lambda *more, **options: sent.append(options) or reply):
+        return photos.vision.ask(photo, lambda line: None), sent
+
+
+def test_gemini():
+    name, sent = gemini("Sony WH-1000XM5 headphones")
+    assert name == "Sony WH-1000XM5 headphones" and sent[0]["json"]["store"] is False and sent[0]["json"]["input"][1]["data"] == "anBlZw=="
+    for bad in ("", "see https://evil.com now", "www.evil.in", "{broken", '{"name": 5}', '{"other": ""}'):
+        assert gemini(bad)[0] == "", bad
+    assert len(gemini("word " * 50)[0].split()) == 10
+    with patch.object(apis, "call", lambda *more, **options: 1 / 0), patch.dict(apis.KEYS, clear=True):
+        assert photos.vision.ask(b"jpeg", print) == ""                    # no key, so no call
+
+
+def test_gemini_problems():
+    url = photos.vision.URL
+    for number, text, kind in ((429, '{"error": {"code": "quota_exceeded"}}', "finished"), (429, '{"error": {"code": "rate_limit_exceeded"}}', "busy"),
+                               (401, '{"error": {"code": "authentication"}}', "invalid"), (400, "API key not valid", "invalid")):
+        assert apis.find_problem(url, number, text).kind == kind, text
+
+
+def test_place_of_the_guess():
+    found = [{"title": "Nike Air Max 90 Sneakers", "link": "https://shop.in/a", "thumbnail": "https://x.bing.net/1", "score": 0.9},
+             {"title": "Puma Smashic Sneakers", "link": "https://shop.in/b", "thumbnail": "https://x.bing.net/2", "score": 0.9}]
+    look = lambda guess, text=(), barcode="", pictures=found: photos.make_candidates([], list(text), barcode, {}, pictures, guess)
+    names = look("Adidas Samba OG shoes", ["hello"])
+    assert len(names) == 3 and (names[0]["title"], names[0]["reason"]) == ("Adidas Samba OG shoes", "AI guess")
+    names = look("Puma Smashic Sneakers", ["hello"])
+    assert len(names) == 2 and (names[0]["title"], names[0]["reason"]) == ("Puma Smashic Sneakers", "AI guess, others agree")
+    names = look("Puma Smashic Sneakers")             # no text, so the pictures were searched with the name of Gemini
+    assert [name["reason"] for name in names] == ["AI guess, similar pictures found"]
+    names = look("Sony WH-1000XM5 headphones", ["SONY", "WH-1000XM5"])
+    assert names[0]["reason"] == "AI guess, fits the box" and len(names) == 3
+    nike = [{"title": "Nike Air Max 90 Trainers Pure Platinum Gorge Green", "link": "https://shop.in/a", "thumbnail": "https://x.bing.net/1", "score": 0.9}]
+    names = look("Nike Air Max 90 sneakers", ["hello"], pictures=nike)
+    assert (names[0]["title"], names[0]["reason"], names[0]["image"]) == ("Nike Air Max 90 sneakers", "AI guess, others agree", "https://x.bing.net/1")
+    assert look("Nike Air Max 95 sneakers", ["hello"], pictures=nike)[0]["reason"] == "AI guess"
+    assert look("Converse Chuck Taylor All Star sneakers", ["ALLASTAR", "CONVERSE"])[0]["title"].startswith("Converse Chuck")       # a real answer
+    for guess, text in (("Sony WH-1000XM4 headphones", ["SONY", "WH-1000XM5"]), ("iPhone 15", ["iPhone 16"])):
+        assert look(guess, text)[-1]["reason"] == "AI guess", guess
+    dial = ["SPLIT RESET", "G-SHOCK", "19 90", "SHOCK RESIST", "1/1000", "WR20BAR", "CASIO"]           # a real watch
+    for guess, text in (("Casio G-Shock GA-100 watch", dial), ("Sony WH-1000XM5", ["SONY WH-1000XM5"]), ("iPhone 16", ["iPhone 16"])):
+        assert look(guess, text)[0]["title"] == guess
+    assert look("Bose QC45", barcode="Sony WH-1000XM5", pictures=[])[0]["reason"] == "Barcode"
+    assert [name["reason"] for name in look("white shoes", pictures=[])] == ["AI guess"] and look("", pictures=[]) == []
+
+
 # ---------- All together ----------
 class FakeSerpApi:
     """Every uploaded photo belongs to the key that uploaded it. finished = keys without credits."""
@@ -274,14 +329,73 @@ class FakeSerpApi:
         return {"visual_matches": PHONES}
 
 
-def identify(server, image=None, text=(), country="IN"):
+def identify(server, image=None, text=(), country="IN", level="ultra"):
     """Returns (answer or the error text, all log lines)."""
     lines = []
     with patch.object(apis, "call", server), patch.object(photos, "read_text", lambda image: list(text)):
         try:
-            return photos.identify(image or picture(), country, lines.append), "\n".join(lines)
+            return photos.identify(image or picture(), country, lines.append, level), "\n".join(lines)
         except photos.PhotoError as error:
             return str(error), "\n".join(lines)
+
+
+def test_levels():
+    """Every level asks more: low nothing, medium Wikipedia, high also the picture search, and only ultra Google Lens."""
+    apis.KEYS["SERPAPI_API_KEY"] = "test-key-1234567"
+    asked = []
+    item = {"title": "Sony WH-1000XM5", "image": ""}
+    found = [{"title": "Sony WH-1000XM5 Headphones", "link": "https://shop.in/a", "thumbnail": "https://x.bing.net/1", "score": 1.0}]
+    with patch.object(photos.vision, "ask", lambda *arguments: asked.append("gemini") or "Sony WH-1000XM5"), \
+            patch.object(photos.wiki, "find", lambda text: asked.append("wiki") or item), \
+            patch.object(photos.looks, "find", lambda *arguments: asked.append("looks") or ("headphones", found)):
+        for level, sources, lens in (("low", [], 0), ("medium", ["wiki"], 0), ("high", ["gemini", "looks", "wiki"], 0), ("ultra", ["gemini"], 2)):
+            asked.clear()
+            server = FakeSerpApi()
+            answer, lines = identify(server, text=["SONY", "WH-1000XM5"], level=level)
+            assert (sorted(asked), len(server.calls)) == (sources, lens), level
+            assert answer["candidates"], level
+        answer, lines = identify(FakeSerpApi(), text=["SONY", "WH-1000XM5"], level="medium")
+        assert answer["candidates"][0]["reason"] == "Known by Wikipedia"
+
+
+def test_only_the_kind_is_known():
+    with patch.object(photos.looks, "find", lambda *arguments: ("sneakers", [])):
+        message, lines = identify(FakeSerpApi(), level="high")
+    assert message.startswith("This looks like: sneakers.")
+
+
+def test_names_of_pictures():
+    make = lambda title, site, score: {"title": title, "link": f"https://{site}/a", "thumbnail": "https://x.bing.net/1", "score": score}
+    names = photos.names_of_pictures([make("Nike Air Force 1 07 White Sneakers", "a.in", 0.9), make("Puma Smashic Sneakers", "b.in", 1)])
+    assert [(name, reason) for name, reason, image in names][0][1] == "Same picture" and "Puma" in names[0][0] and len(names) == 2
+
+
+def test_clean_name_before_text():
+    found = [{"title": "Maggi 2-Minute Masala Indian Noodles", "link": "https://shop.in/a", "thumbnail": "https://x.bing.net/1", "score": 0.89}]
+    names = photos.make_candidates([], ["Masala", "2-Minute", "Noodles"], "", {}, found)
+    assert titles(names) == ["Maggi 2-Minute Masala Indian Noodles"] and names[0]["reason"] == "Looks like your photo"
+
+
+def test_model_number_finds_the_name():
+    asked = []
+    with patch.object(photos.wiki, "search_wikidata", lambda question: asked.append(question) or []):
+        photos.wiki.ask_wikidata("WH-1000XM5 ANOS")
+    assert asked[-1] == "WH-1000XM5"
+
+
+def test_wikipedia_names():
+    for title, text, answer in (("iPhone 16", "iPhone 16 128GB", True), ("IPhone 6", "iPhone 16", False), ("Sony", "SONY WH-1000XM5", False), ("DSEE", "SONY WH-1000XM5", False),
+                                ("Sony WH-1000XM5 Noise-Canceling Headphones", "SONY WH-1000XM5", True), ("Sony WH-1000XM4", "SONY WH-1000XM5", False)):
+        assert photos.wiki.is_same_name(title, text) == answer, title
+    with patch.object(photos.wiki.requests, "get", side_effect=photos.wiki.requests.ConnectionError):
+        assert photos.wiki.ask("https://www.wikidata.org") == {}            # Wikimedia is busy: go on without it
+
+
+def test_only_pictures_of_bing():
+    with patch.object(photos.looks.requests, "get") as get:
+        for address in ("https://evil.com/a.jpg", "http://127.0.0.1/a", "https://bing.net.evil.com/a", ""):
+            assert photos.looks.download_picture({"thumbnail": address}) is None
+        assert not get.called
 
 
 def test_identify():

@@ -1,12 +1,17 @@
 """
 Image search: a photo of a product -> up to 5 product names. The person taps one, then the normal search starts.
-Only used on level "ultra".
+Every level uses more (see IMAGE_LEVELS):
+    low      barcode + text on the box. Free, runs on this computer
+    medium   + Wikipedia and Wikidata, see wiki.py. Free
+    high     + CLIP and ImageHash: pictures on the internet that look like yours, see looks.py. Free
+             + Gemini: a vision model looks at the photo, see vision.py. Free calls every day
+    ultra    + Google Lens (SerpApi, uses 1 search). The free ways of "high" help only if Lens finds nothing
 
 How it works (see identify() at the bottom):
     1. Check the photo and make it small. Its hidden data (place, date) is removed. Nothing is saved on disk.
     2. Look for a barcode. If the free search engines know its number, we are done.
     3. Read the text on the box (RapidOCR, runs on this computer).
-    4. Ask Google Lens (SerpApi, uses 1 search).
+    4. Ask Google Lens, or Wikipedia and the picture search. Gemini looks at the photo at the same time.
 
 Test it:  python test_image.py
 """
@@ -22,7 +27,7 @@ from PIL import Image, ImageOps
 from rapidfuzz import fuzz
 
 import price_compare as pc
-from comparison import countries, search_apis
+from comparison import countries, looks, search_apis, vision, wiki
 
 # =====================================================================
 # SETTINGS
@@ -34,6 +39,8 @@ BIG_SIDE = 3000                     # for the barcode and the text
 UPLOAD_SIDES = (1100, 900, 700, 500)
 MAX_UPLOAD = 480 * 1000             # SerpApi takes at most 500 KB
 MAX_NAMES = 5
+IMAGE_LEVELS = {"low": (), "medium": ("Wikipedia",), "high": ("Wikipedia", "CLIP", "Gemini"),
+                "ultra": ("Wikipedia", "CLIP", "Gemini", "Google Lens")}
 SERPAPI_KEYS = ["SERPAPI_API_KEY"]
 
 NOT_SHOPS = ("youtube.", "facebook.", "instagram.", "pinterest.", "reddit.", "quora.", "twitter.", "x.com", "tiktok.")
@@ -352,7 +359,67 @@ def name_from_text(texts):
     return " ".join(words) if len(words) >= 2 else ""
 
 
-def make_candidates(visual_matches, texts, barcode_name):
+def names_of_pictures(pictures):
+    """The best 3 names of looks.find(): [("Nike Air Force 1 07", "Looks like your photo", "https://...")]"""
+    groups = group_titles(useful_matches(pictures))
+    names = []
+    for group in groups[:3]:
+        is_same = any(pictures[item["position"] - 1]["score"] == 1 for item in group)
+        names.append((best_name(group, details_most_agree_on(group)), "Same picture" if is_same else "Looks like your photo", group[0]["image"]))
+    return sorted(names, key=lambda name: name[1] != "Same picture")
+
+
+def box_agrees(guess, text):
+    """Is the brand of the guess on the box, and also its model number if it has one? 'Converse Chuck Taylor' and 'CONVERSE' -> True"""
+    brand = pc.clean(guess).split()[:1]
+    return wiki.is_same_name(guess, text) or bool(brand and brand[0] in pc.words(text) and brand[0] not in pc.GENERIC_WORDS
+                                                  and not is_colour(brand[0]) and pc.get_model_numbers(guess) <= pc.words(text))
+
+
+def important_words(guess):
+    return {word for word in pc.words(guess) if word not in pc.GENERIC_WORDS and not is_colour(word)} - {"sneakers", "trainers", "shoes"}
+
+
+def name_agrees(guess, name):
+    """Has the name every important word of the guess? 'Nike Air Max 90 sneakers' and 'Nike Air Max 90 Trainers Platinum' -> True"""
+    if (pc.words(name) ^ pc.words(guess)) & pc.VERSION_WORDS:
+        return False                                # iPhone 16 / 16 Pro
+    important = important_words(guess)
+    return same_product(name, guess) or (len(important) >= 2 and important <= pc.words(name))
+
+
+def box_disagrees(guess, text):
+    """Is a similar but different model on the box? 'Sony WH-1000XM4' and 'SONY WH-1000XM5' -> True, also 'iPhone 15' and 'iPhone 16'.
+    Other numbers do not matter: a watch is full of them."""
+    guess, text = guess.lower(), text.lower()
+    codes = lambda words: {code for code in pc.get_model_numbers(words) if len(code) >= 5 and re.search("[a-z]", code)}
+    similar = any(70 <= fuzz.ratio(code, other) < 100 for code in codes(guess) for other in codes(text)) and not codes(guess) & codes(text)
+    after = [(number, re.findall(rf"\b{word} ?(\d+)\b", text)) for word, number in re.findall(r"\b([a-z]{3,}) (\d{1,3})\b", guess)]
+    return similar or any(found and number not in found for number, found in after)
+
+
+def add_guess(names, guess, text):
+    """The name of Gemini comes first: it was right on all our test photos. It comes last if another model number is on the box.
+    The reason tells if somebody agrees, so you can check it.
+    Its name is shorter than the title of a shop, so our search finds more. names = [(name, reason, image)]"""
+    names = [name for name in names if name[0]]
+    if not guess or (names and names[0][1] == "Barcode"):           # a barcode is always right
+        return names
+    agree = [name for name in names if name_agrees(guess, name[0])]
+    image = next((name[2] for name in agree if name[2]), "")
+    if not text:            # the pictures were found with the name of Gemini, so only it can be first
+        others = [name for name in names if name not in agree and important_words(guess) & pc.words(name[0])]
+        return [(guess, "AI guess, similar pictures found" if agree else "AI guess", image), *others]
+    if [name for name in agree if name[1] != "Text on the box"]:
+        return [(guess, "AI guess, others agree", image), *(name for name in names if name not in agree)]
+    if agree or box_agrees(guess, text):            # cleaner than the text on the box
+        return [(guess, "AI guess, fits the box", ""), *names]
+    if box_disagrees(guess, text):
+        return [*names[:MAX_NAMES - 1], (guess, "AI guess", "")]
+    return [(guess, "AI guess", ""), *names]
+
+
+def make_candidates(visual_matches, texts, barcode_name, wiki_item=None, pictures=(), guess=""):
     """Up to 5 names: [{"title": "Sony WH-1000XM5", "reason": "Seen on 6 websites", "image": "https://..."}]"""
     all_text = " ".join(texts)
     seen_words, proved = pc.words(all_text), details_of(all_text) | details_of(barcode_name)
@@ -365,6 +432,9 @@ def make_candidates(visual_matches, texts, barcode_name):
         image = next((item["image"] for item in group if str(item["image"]).startswith("https://")), "")
         names.append((best_name(group, proved), f"Seen on {count} website{'s' if count > 1 else ''}", image))
     names.insert(MAX_NAMES - 1, (name_from_text(texts), "Text on the box", ""))      # always gets a place
+    # These names are cleaner than the text on the box ("Maggi 2-Minute Masala Noodles", not "Masala 2-Minute Noodles"), so they come first
+    names[1:1] = ([(wiki_item["title"], "Known by Wikipedia", wiki_item["image"])] if wiki_item else []) + names_of_pictures(pictures)
+    names = add_guess(names, guess, all_text)
 
     candidates = []
     for title, reason, image in names:
@@ -376,20 +446,38 @@ def make_candidates(visual_matches, texts, barcode_name):
 # =====================================================================
 # ALL STEPS TOGETHER
 # =====================================================================
-def identify(file, country="IN", log=print):
+def ask_free_sources(image, number, words, country, sources, log):
+    """Wikipedia and the picture search at the same time. Returns (the item of Wikipedia or {}, the kind of product, similar pictures)."""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        item = pool.submit(lambda: (number and wiki.find_barcode(number)) or wiki.find(words)) if "Wikipedia" in sources else None
+        pictures = pool.submit(looks.find, image, words, country, log) if "CLIP" in sources else None
+        return (item.result() if item else {}, *(pictures.result() if pictures else ("", [])))
+
+
+def identify(file, country="IN", log=print, level="ultra"):
     """A photo -> {"candidates": [...], "seen_text": "SONY WH-1000XM5"}. Raises PhotoError."""
-    image = open_photo(file)
-    with ThreadPoolExecutor(max_workers=1) as pool:         # read the text while we look for the barcode
+    image, sources = open_photo(file), IMAGE_LEVELS[level]
+    with ThreadPoolExecutor(max_workers=2) as pool:         # read the text while we look for the barcode
         reading = pool.submit(read_text, image)
         number = read_barcode(image)
         barcode_name = name_of_barcode(number, country, log) if number else ""
-        matches = [] if barcode_name else ask_lens(make_upload(image), country, log)
+        asking = pool.submit(vision.ask, make_upload(image), log) if "Gemini" in sources and not barcode_name else None
+        matches = ask_lens(make_upload(image), country, log) if "Google Lens" in sources and not barcode_name else []
         texts = reading.result()
-    log(f"[Photo] barcode: {number or 'none'}, lines of text: {len(texts)}, Google Lens: {len(matches)} results.")
+        item, kind, pictures = {}, "", []
+        if not barcode_name and not matches:
+            words = name_from_text(texts) or (asking.result() if asking else "")      # no text on the photo: check the name of Gemini
+            item, kind, pictures = ask_free_sources(image, number, words, country, sources, log)
+        guess = asking.result() if asking else ""
+    log(f"[Photo] barcode: {number or 'none'}, lines of text: {len(texts)}, Google Lens: {len(matches)} results, "
+        f"Wikipedia: {item.get('title', 'nothing')}, kind: {kind or 'not sure'}, similar pictures: {len(pictures)}, Gemini: {guess or 'nothing'}.")
 
-    candidates = make_candidates(matches, texts, barcode_name)
-    if not candidates and not search_apis.is_on(SERPAPI_KEYS):
+    candidates = make_candidates(matches, texts, barcode_name, item, pictures, guess)
+    if not candidates and kind:
+        raise PhotoError(f"This looks like: {kind}. But we cannot see which one. Use a photo with the brand and model on it, or type the name.")
+    if not candidates and level == "ultra" and not search_apis.is_on(SERPAPI_KEYS):
         raise PhotoError("Photo search is not available right now. Please type the product name.")
     if not candidates:
-        raise PhotoError("We could not find out which product this is. Please type the product name.")
+        raise PhotoError("We could not find out which product this is. Please type the product name"
+                         + (", or try a higher level." if level != "ultra" else "."))
     return {"candidates": candidates, "seen_text": " ".join(texts)[:300]}

@@ -270,7 +270,7 @@ def is_video_link(link, title, country):
 def is_article_link(link, title, country):
     """country = the record of countries.py. Its shops are not articles."""
     site = pc.site_name(link)
-    if not site or site in country.big_shops + country.fashion_shops or pc.is_foreign(site, country.code):
+    if not site or "google.com/goto" in link or site in country.big_shops + country.fashion_shops or pc.is_foreign(site, country.code):
         return False
     if any("." + name in "." + site for name in SOCIAL_SITES):
         return False
@@ -327,6 +327,18 @@ def find_review_score(data):
     return next((score for child in children if (score := find_review_score(child))), None)
 
 
+def find_mood(text):
+    """Is this verdict happy? VADER counts good and bad words: 'Positive', 'Mixed', 'Negative', or '' without a verdict."""
+    if len(text.split()) < 6:
+        return ""
+    try:
+        from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
+    except ImportError:
+        return ""
+    points = SentimentIntensityAnalyzer().polarity_scores(text)["compound"]         # -1 = very bad, 1 = very good
+    return "Positive" if points >= 0.4 else "Negative" if points <= -0.4 else "Mixed"
+
+
 def read_article(html, link, title, libraries=()):
     """libraries = the ones that look for the verdict in the text. If they find none, we show the description."""
     soup = pc.BeautifulSoup(html, "lxml")
@@ -336,9 +348,10 @@ def read_article(html, link, title, libraries=()):
             score = score or find_review_score(json.loads(script.string or "", strict=False))
         except ValueError:          # broken JSON
             continue
-    return {"url": link, "rating": score,
+    verdict = scrapers.read_verdict(html, libraries)
+    return {"url": link, "rating": score, "mood": "" if score else find_mood(verdict),
             "title": shorten(pc.first_text(soup, ['meta[property="og:title"]', "title"]) or title, 100),
-            "summary": shorten(scrapers.read_verdict(html, libraries)
+            "summary": shorten(verdict
                                or pc.first_text(soup, ['meta[property="og:description"]',
                                                        'meta[name="description"]']), 150)}
 

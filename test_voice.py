@@ -15,6 +15,8 @@ import numpy as np
 
 from comparison import voice
 
+voice.BIG_MODEL = "none"           # no test may load the real one
+
 SENTENCES = {       # what the model heard: what we search
     "iphone sixteen one twenty eight gb": "iphone 16 128gb",
     "under twenty thousand": "under 20000",
@@ -112,7 +114,8 @@ def make_wav(seconds=1.0, loud=0.5, rate=16000, channels=1, width=2):
 class FakeModel:
     """Says always the same. Remembers how it was called."""
     def __init__(self, text="", slow=0, repeats=False):
-        self.repeats = repeats
+        self.repeats, self.sure = repeats, 1
+        self.language = "en"
         self.text, self.slow, self.calls, self.running, self.most = text, slow, [], 0, 0
 
     def transcribe(self, sound, **settings):
@@ -121,12 +124,12 @@ class FakeModel:
         self.most = max(self.most, self.running)
         time.sleep(self.slow)
         self.running -= 1
-        return iter([SimpleNamespace(text=" " + self.text, compression_ratio=9 if self.repeats and settings["hotwords"] else 1)]), None
+        return iter([SimpleNamespace(text=" " + self.text, compression_ratio=9 if self.repeats and settings["hotwords"] else 1)]), SimpleNamespace(language_probability=self.sure, language=self.language)
 
 
 def error_of(wav_bytes, model=None):
     """The sentence that the page would show."""
-    with patch.dict(voice.loaded, {"model": model or FakeModel("must not be used")}):
+    with patch.dict(voice.loaded, {"small": model or FakeModel("must not be used")}):
         try:
             return f"no error, heard: {voice.hear(wav_bytes)}"
         except voice.VoiceError as error:
@@ -172,7 +175,7 @@ def test_too_long():
 
 def test_hear():
     model = FakeModel("One Plus thirteen under fifty thousand.")
-    with patch.dict(voice.loaded, {"model": model}):
+    with patch.dict(voice.loaded, {"small": model}):
         assert voice.hear(make_wav(), "IN") == "oneplus 13 under 50000"
         voice.hear(make_wav(), "US")
     assert model.calls[0]["task"] == "translate" and "language" not in model.calls[0] and model.calls[0]["max_new_tokens"] < 100
@@ -182,16 +185,53 @@ def test_hear():
 def test_model_repeats_a_brand():
     """Then it listens once more, without the names of the brands."""
     model = FakeModel("samsung phone", repeats=True)
-    with patch.dict(voice.loaded, {"model": model}):
+    with patch.dict(voice.loaded, {"small": model}):
         assert voice.hear(make_wav()) == "samsung phone"
     assert [bool(call["hotwords"]) for call in model.calls] == [True, False]
 
 
 def test_dollar_sign():
     """The model writes $ for every price. Only in the USA it is right."""
-    with patch.dict(voice.loaded, {"model": FakeModel("Gift under $1,500.")}):
+    with patch.dict(voice.loaded, {"small": FakeModel("Gift under $1,500.")}):
         assert voice.hear(make_wav(), "IN") == "Gift under 1500"
         assert voice.hear(make_wav(), "US") == "Gift under $1500"
+
+
+def test_not_sure_about_the_language():
+    """Then it listens again, as Hindi in India and as Arabic in the Emirates. Not in the USA."""
+    for country, language in (("IN", "hi"), ("AE", "ar"), ("US", None)):
+        model = FakeModel("boat")
+        model.sure = 0.2
+        with patch.dict(voice.loaded, {"small": model}):
+            voice.hear(make_wav(), country)
+        assert model.calls[-1].get("language") == language and len(model.calls) == (2 if language else 1)
+
+
+def test_big_model():
+    """It does all languages except English. If it has no answer, the small model does it."""
+    for language, heard, answer in (("en", "phone", "iphone"), ("hi", "phone", "phone"), ("ar", "phone", "phone"), ("hi", "", "iphone")):
+        small, big = FakeModel("iphone"), FakeModel(heard)
+        small.language = language
+        with patch.object(voice, "BIG_MODEL", "medium"), patch.dict(voice.loaded, {"small": small, "medium": big}):
+            assert voice.hear(make_wav()) == answer, language
+        assert not big.calls if language == "en" else big.calls[0]["language"] == language and "hotwords" not in big.calls[0]
+
+
+def test_arabic_word_list():
+    for written, answer in (("أرخص آيفون 16", "cheapest iphone 16"), ("كلمة غريبة", "كلمة غريبة")):          # not in the list: what the model translated
+        model = FakeModel(written)
+        model.language = "ar"
+        with patch.dict(voice.loaded, {"small": model}):
+            assert voice.hear(make_wav(), "AE") == answer
+
+
+def test_translated_hindi():
+    for heard, answer in (("A phone worth Rs. 20,000", "phone under 20000"), ("Fridge inside 30,000", "Fridge under 30000"), ("Laptop of up to 50,000", "Laptop under 50000"),
+                          ("The TV of Sony is up to Rs. 40,000", "Sony TV under 40000"), ("Gift for Mom in Rs. 2,000", "Gift for Mom under 2000"), ("43 inch TV in black", "43 inch TV in black"), ("I need a washing machine with 15,000 rupees", "washing machine under 15000"),
+                          ("5,000 Nike shoes", "Nike shoes under 5000"), ("2000 watt heater", "2000 watt heater"), ("Laptop for 50,000", "Laptop under 50000"), ("SONICA TV for Rs.40,000", "Sony TV under 40000"),
+                          ("A gift for my mom in 2000", "A gift for my mom under 2000"), ("charger for iPhone 16", "charger for iPhone 16"), ("Subsea Sasta Samsung Phone", "cheapest Samsung Phone"),
+                          ("The price of iPhone 16", "iPhone 16 price"), ("Samsung Galaxy S24256GB", "Samsung Galaxy S24 256GB")):
+        assert voice.clean_words(heard) == answer, voice.clean_words(heard)
 
 
 def test_model_breaks():
@@ -210,7 +250,7 @@ def run_together(job, count=4):
 
 def test_one_clip_at_a_time():
     model = FakeModel("boat", slow=0.05)
-    with patch.dict(voice.loaded, {"model": model}):
+    with patch.dict(voice.loaded, {"small": model}):
         run_together(lambda: voice.hear(make_wav()))
         assert len(model.calls) == 4 and model.most == 1
         with voice.hear_lock, patch.object(voice, "WAIT_SECONDS", 0.05):

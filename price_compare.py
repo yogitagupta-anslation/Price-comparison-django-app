@@ -39,6 +39,7 @@ import re
 import socket
 import sys
 import time
+import unicodedata
 from statistics import median
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -64,6 +65,7 @@ DEBUG = True            # True = show every step, False = show only the table
 # product["country"] says where we search: "IN", "US", "GB" or "AE".
 
 SEARCH_ENGINES = ["yandex", "yahoo"]    # free, no API key
+MORE_ENGINES = [*SEARCH_ENGINES, "brave"]        # level high and ultra
 SEARCHES = [            # more searches = more shops, but slower
     "{product} buy online {country}",
     "{product} price in {country}",
@@ -129,10 +131,12 @@ LEVELS = {
         "browser_pages": 8, "articles": 6, "videos": 5,
         "apis": LEVEL_APIS["medium"], "use_all_apis": False, "libraries": scrapers.LEVEL_LIBRARIES["medium"]},
     "high": {       # + more websites + Amazon prices
+        "engines": MORE_ENGINES,
         "sentences": 6, "result_pages": 2, "shop_rounds": 2, "links_per_site": 4,
         "browser_pages": 16, "articles": 6, "videos": 5,
         "apis": LEVEL_APIS["high"], "use_all_apis": False, "libraries": scrapers.LEVEL_LIBRARIES["high"]},
     "ultra": {      # + all APIs at the same time
+        "engines": MORE_ENGINES,
         "sentences": 6, "result_pages": 3, "shop_rounds": 2, "links_per_site": 6,
         "browser_pages": 32, "articles": 10, "videos": 10,
         "apis": LEVEL_APIS["ultra"], "use_all_apis": True, "libraries": scrapers.LEVEL_LIBRARIES["ultra"]},
@@ -147,7 +151,7 @@ SKIP_SITES = (
     "mysmartprice.", "pricehistory", "gsmarena.", "idealo.", "hotukdeals.",
     "digit.in", "desidime.", "dealchacha.", "dealsdime.", "coupon", "flipshope.",
     "androidauthority.", "androidcentral.", "phonearena.", "pcmag.", "techradar.", "theverge.", "cnet.", "tomsguide.",      # news
-    "rtings.", "notebookcheck.", "whathifi.", "soundguys.", "engadget.", "zdnet.", "androidpolice.", "gadgetsnow.",
+    "rtings.", "notebookcheck.", "whathifi.", "soundguys.", "engadget.", "zdnet.", "androidpolice.", "pricehunt.", "cashify.", "gadgetsnow.",
     "pricilio.", "pricebefore.", "pricedropy.", "lootersisland.", "gadgets.",
 )
 
@@ -163,16 +167,16 @@ COLOURS = {
     "gray", "silver", "gold", "orange", "teal", "ultramarine", "beige", "brown",
     "cream", "midnight", "starlight",
 }
-VERSION_WORDS = {"pro", "max", "plus", "ultra", "mini", "lite", "fe", "air"}
+VERSION_WORDS = {"pro", "max", "plus", "ultra", "mini", "lite", "fe", "air", "se", "xl", "neo", "turbo", "liquid", "platform", "ii", "iii", "iv"}
 ACCESSORY_WORDS = {
     "case", "cover", "protector", "charger", "cable", "strap", "skin", "refurbished",
-    "renewed", "used", "earpads", "cushion", "replacement",
+    "renewed", "used", "earpads", "cushion", "replacement", "restored", "housing", "combo", "straps", "tempered", "guard", "pouch", "bumper", "adapter", "holder",
 }
-USED_WORDS = {"refurbished", "renewed", "preowned", "owned", "secondhand"}
+USED_WORDS = {"refurbished", "renewed", "preowned", "owned", "secondhand", "restored", "openbox", "preloved"}
 SAME_COLOURS = {"grey": "gray", "golden": "gold"}      # different spellings of one colour
 GENDERS = {
     "men": "men", "mens": "men", "women": "women", "womens": "women",
-    "kids": "kids", "boys": "kids", "girls": "kids",
+    "kids": "kids", "kid": "kids", "jr": "kids", "junior": "kids", "boys": "kids", "girls": "kids",
 }
 # Common words that do not tell us which product it is
 GENERIC_WORDS = {
@@ -180,6 +184,10 @@ GENERIC_WORDS = {
     "smart", "wireless", "bluetooth", "mobile", "phone", "smartphone", "original",
 } | set(GENDERS)
 ARTICLE_WORDS = {"review", "reviews", "roundup", "unboxed", "launched", "news", "vs", "blog"}
+# Numbers that describe a product but are not its name: 70 hours, 3 jars, 12th Gen, 40dB
+FACTS = (r"\b\d[\d.,]*\s*(?:hours?|hrs?|h|th|st|nd|rd|hz|mp|db|v|rpm|jars?|pcs|pieces?|blades?|stars?|minutes?|mins?|years?|days?|months?|mbps|k|pages?|compartments?"
+         r"|(?:in )?pack|off)\b|[₹$€£]\s*[\d.,]+|\b(?:rs|inr|aed)\.?\s*[\d.,]+|\b(?:19|20)\d\d\b(?=\s*(?:$|[|,)]))|\b(?:core )?i[3579]\b|\bid:?\s*\d+")
+LONG_BRANDS = {"american tourister", "tp link", "new balance", "under armour", "calvin klein", "tommy hilfiger", "ray ban", "louis philippe", "red tape", "la roche"}
 UNITS = ["gb", "tb", "ml", "l", "kg", "g", "mah", "w", "inch", "inches", "cm", "mm"]
 SIZE_PATTERN = r"[\d.]+(" + "|".join(UNITS) + ")"      # matches 128gb, 750w, 6.1inch
 
@@ -221,11 +229,17 @@ def log_step(message):
 
 
 def site_name(url):
-    """'https://www.amazon.in/dp/123' -> 'amazon.in'   (a broken link gives '')"""
+    """'https://www.amazon.in/dp/123' -> 'amazon.in'   (a broken link gives '')
+    The page for phones and the link of the app are the same shop: 'dl.flipkart.com' and 'm.flipkart.com' -> 'flipkart.com'"""
     try:
-        return urlparse(url).netloc.lower().removeprefix("www.")
+        return re.sub(r"^(?:(?:www\d?|m|dl|mobile)\.)+(?=[^.]+\.)", "", urlparse(url).netloc.lower())
     except ValueError:              # for example 'https://['
         return ""
+
+
+def shop_word(site):
+    """The name without the rest: 'adidas.co.in' -> 'adidas', 'in.puma.com' -> 'puma'"""
+    return re.sub(r"(\.com?)?\.\w+$", "", site).split(".")[-1]
 
 
 def country_of(product):
@@ -311,6 +325,17 @@ def refuse_private(reply, *args, **options):
 ONLY_PUBLIC = {"response": refuse_private}
 
 
+def is_home_page(url, real_url):
+    """nike.com sends every link to the home page of nike.in"""
+    return urlparse(real_url).path in ("", "/") and not urlparse(real_url).query and urlparse(url).path not in ("", "/")
+
+
+def is_gone(url, real_url):
+    """Some shops send you from an old product to a list of other products. Then the number of the product is not in the link any more."""
+    numbers = re.findall(r"\d{5,}", urlparse(url).path)
+    return is_home_page(url, real_url) or bool(numbers) and not any(number in real_url for number in numbers)
+
+
 def download_fast(url, country="IN"):
     """Download a page without running JavaScript. Tries again once if it is slow."""
     problem = ""
@@ -329,6 +354,8 @@ def download_fast(url, country="IN"):
             return "", "page not found"
         if not reply.ok:
             return "", f"refused ({reply.status_code})"
+        if is_gone(url, reply.url):
+            return "", "product is gone"
         problem = find_block(reply.text)
         return ("" if problem else reply.text), problem
     return "", problem
@@ -409,6 +436,7 @@ def download_many_with_browser(browser, links, country="IN", only_prices=False):
         elif ready:
             ready[0].wait_for_timeout(5000)
         for link, (tab, problem) in tabs.items():
+            problem = problem or ("product is gone" if is_gone(link, tab.url) else "")
             pages[link] = ("", problem) if problem else read_tab(tab)
             tab.close()
     return pages
@@ -440,7 +468,18 @@ def find_product_data(data):
     return [found for value in data.values() for found in find_product_data(value)]
 
 
-def read_hidden_data(soup):
+def read_microdata(html):
+    """Some shops have no JSON-LD, but the same data in the tags of the page: <span itemprop="price">. extruct reads it."""
+    if "itemtype" not in html:
+        return []
+    import extruct          # slow to load, so only when needed
+    try:
+        return find_product_data(extruct.extract(html, syntaxes=["microdata"], uniform=True, errors="ignore").get("microdata"))
+    except Exception:           # a strange page
+        return []
+
+
+def read_hidden_data(soup, html=""):
     """Read JSON-LD: hidden product data that many shops add for Google."""
     products = []
     for script in soup.find_all("script", type="application/ld+json"):
@@ -448,7 +487,7 @@ def read_hidden_data(soup):
             products += find_product_data(json.loads(script.string or "", strict=False))
         except ValueError:      # broken JSON
             continue
-    return [product for product in products if product.get("name")]
+    return [product for product in products or read_microdata(html) if product.get("name")]
 
 
 def is_in_link(item, url):
@@ -642,7 +681,7 @@ def read_product(html, url, wanted=None, country="IN"):
                "stock": "Unknown", "barcode": "", "model": ""}
     soup = BeautifulSoup(html, "lxml")          # lxml = the fast engine of BeautifulSoup
 
-    items = read_hidden_data(soup)
+    items = read_hidden_data(soup, html)
     data = pick_product(items, url, wanted) if items else {}
     if data:
         fill_from_hidden_data(product, data)
@@ -662,7 +701,16 @@ def read_product(html, url, wanted=None, country="IN"):
 # =====================================================================
 def clean(title):
     """Make titles easy to compare: 'WH-1000 128 GB' -> 'wh1000 128gb'"""
-    title = title.lower().replace('"', " inch ")
+    title = "".join(letter for letter in unicodedata.normalize("NFKD", title.lower()) if not unicodedata.combining(letter))      # Lakmé -> lakme
+    title = title.replace('"', " inch ")
+    title = re.sub(r"(?<=[a-z0-9])\+(?![\w+])", " plus ", title)                               # s24+ -> s24 plus
+    title = re.sub(r"\bce (\d)\b", r"ce\1", title)                                              # Nord CE 4 -> Nord CE4
+    title = re.sub(r"\b(open|pre)[ -](box|owned|loved)\b", r"\1\2", title)                          # open box -> openbox
+    title = re.sub(r"\b(\d{1,2}) ?(?:gb)? ?[/+] ?(\d{2,4}) ?(gb|tb)\b", r"\1gb ram \2\3", title)     # 8/128gb -> 8gb ram 128gb
+    title = re.sub(r"\b(lit(?:re|er)s?|ltrs?)\b", "l", title)
+    title = re.sub(r"\bmillilit(?:re|er)s?\b", "ml", title)
+    title = re.sub(r"(\d) ?(?:gms?|grams?)\b", r"\1g", title)
+    title = re.sub(r"(\d) ?cms\b", r"\1cm", title)
     title = re.sub(r"\b([a-z]) ?(?:&|\band\b) ?([a-z])\b", r"\1and\2", title)    # 'h&m', 'h and m' -> 'handm'
     title = re.sub(r"\bwatts?\b", "w", title)
     title = re.sub(r"(\d)\s*-?(" + "|".join(UNITS) + r")\b", r"\1\2", title)
@@ -686,7 +734,7 @@ def get_sizes(title):
 def get_memory(title):
     """'6GB RAM, 128GB' -> ({'6gb'}, {'128gb'})   Returns (ram, storage)."""
     memory = {size for size in get_sizes(title) if size.endswith(("gb", "tb"))}
-    ram = set(re.findall(r"([\d.]+gb) (?:[a-z0-9]+ )?ram", clean(title))) & memory
+    ram = set(re.findall(r"([\d.]+gb) (?:[a-z]+ )?ram", clean(title))) & memory
     if not ram and len(memory) > 1:         # '6GB 128GB': the small one is RAM
         smallest = min(memory, key=lambda size: to_number(size) * (1000 if "tb" in size else 1))
         if to_number(smallest) <= 24 and "gb" in smallest:
@@ -712,13 +760,30 @@ def get_genders(title):
 
 def get_model_numbers(title):
     """Words with a digit that are not sizes: 'iPhone 16 128GB' -> {'16'}"""
-    return {word for word in words(title) if re.search(r"\d", word)} - get_sizes(title) - {"4g", "5g"}
+    numbers = {word for word in words(title) if re.search(r"\d", word) and not re.fullmatch(r"\d+(sq|sqft|sqm)", word)}      # 700sqft = a room
+    return numbers - get_sizes(title) - {"4g", "5g"}
+
+
+def drop_facts(title):
+    """'Prestige Iris 3 Jar Mixer' -> 'Prestige Iris  Mixer'"""
+    return re.sub(FACTS, " ", title, flags=re.I)
+
+
+def get_pack(title):
+    """'Maggi 280g (Pack of 6)' -> 6, normally 1"""
+    found = re.search(r"\b(?:pack|set|bundle|combo) ?of ?(\d+)|\b(\d+) ?(?:pcs?|pieces?) ?set\b", title.lower())
+    return int(found[1] or found[2]) if found else 1
+
+
+def get_region_code(title):
+    """'Philips AC0920/60' -> {'60'}. Many shops leave this part out."""
+    return set(re.findall(r"[a-z]{2}\d{3,}/(\d\d)(?!\w)", title.lower()))
 
 
 def short_name(title):
-    """'Apple iPhone 16 (Black, 128 GB)' -> 'Apple iPhone 16'"""
+    """'Apple iPhone 16 (Black, 128 GB)' -> 'Apple iPhone 16'   'Philips AC0920 covers small rooms up to 30m' -> 'Philips AC0920'"""
     name = ""
-    for part in re.split(r"[(|,;:\[]| - | with ", title):
+    for part in re.split(r"(?i:[(|,;:\[]| - | with | covers (?=up|small|medium|large|\d)| up ?to (?=\d))", title):
         name = f"{name} {part.strip()}".strip()
         if len(name.split()) >= 2:      # one word, like 'Puma', is not enough
             break
@@ -730,15 +795,39 @@ def short_name(title):
 # =====================================================================
 def different_words(a, b, group):
     """True if only one of the titles has a word from the group, like 'pro' or 'case'."""
+    a, b = (re.sub(r"(?i)\bair (?=pur|cool|fry|cond|force|heat)", "air", title) for title in (a, b))      # 'Air Purifier' is not a version
     only_in_a = (words(short_name(a)) & group) - words(b)
     only_in_b = (words(short_name(b)) & group) - words(a)
     return bool(only_in_a or only_in_b)
 
 
+def joined_words(title):
+    """All ways to write a model number: 'RX 11' -> 'rx11', 'F-91W-1' -> 'f91w', 'f91w1'"""
+    parts, found = word_list(title), set()
+    for length in (1, 2, 3):
+        found |= {"".join(parts[at:at + length]) for at in range(len(parts) - length + 1)}
+    for code in re.findall(r"[a-z0-9]+(?:[-/][a-z0-9]+)+", title.lower()):
+        pieces = re.split("[-/]", code)
+        found |= {"".join(pieces[:length]) for length in range(1, len(pieces) + 1)}
+    return found
+
+
+def missing_numbers(a, b):
+    """The model numbers of a that are not in b, however they are written."""
+    ways_a, ways_b = joined_words(a), joined_words(b)
+    return {number for number in get_model_numbers(a) if not any(number in way for way in ways_a & ways_b)}
+
+
 def different_model_number(a, b):
-    """True for 'iPhone 16' and 'iPhone 15'."""
-    return bool(get_model_numbers(short_name(a)) - words(b)
-                or get_model_numbers(short_name(b)) - words(a))
+    """True for 'iPhone 16' and 'iPhone 15'. A longer title may have more numbers: 'boAt Rockerz 450 | 40mm | ID 2853'."""
+    name_a, name_b = drop_facts(short_name(a)), drop_facts(short_name(b))
+    only_in_a, only_in_b = missing_numbers(name_a, drop_facts(b)), missing_numbers(name_b, drop_facts(a))
+    if get_model_numbers(name_a) and not only_in_a and not words(b) & {"vs", "or"}:
+        only_in_b = set()
+    only_in_b = {number for number in only_in_b if not re.fullmatch(r"\d{6,}", number)}       # the article number of a shop
+    if not (get_region_code(a) and get_region_code(b)):         # 'AC0920/60' and 'AC0920' are the same, 'AC0920/10' is not
+        only_in_a, only_in_b = only_in_a - get_region_code(a), only_in_b - get_region_code(b)
+    return bool(only_in_a or only_in_b)
 
 
 def no_overlap(a, b):
@@ -746,13 +835,19 @@ def no_overlap(a, b):
     return bool(a and b and not a & b)
 
 
+def amounts(title, unit):
+    """All sizes in one unit. '1 litre' and '1000ml' are both 1000 ml."""
+    larger = {"ml": "l", "g": "kg"}.get(unit)
+    return {to_number(size) * (1000 if size.strip("0123456789.") == larger else 1)
+            for size in get_sizes(title) if size.strip("0123456789.") in (unit, larger) and to_number(size)}
+
+
 def different_size(a, b):
     """True for '750w' and '500w'. Only sizes with the same unit are compared."""
     for unit in UNITS:
-        if unit in ("gb", "tb"):        # checked by get_memory
+        if unit in ("gb", "tb", "l", "kg"):        # gb and tb: checked by get_memory, l and kg: with ml and g
             continue
-        sizes_a = {s for s in get_sizes(a) if s.strip("0123456789.") == unit}
-        sizes_b = {s for s in get_sizes(b) if s.strip("0123456789.") == unit}
+        sizes_a, sizes_b = amounts(a, unit), amounts(b, unit)
         if no_overlap(sizes_a, sizes_b):
             return True
     return False
@@ -773,7 +868,7 @@ def join_pairs(word_list_a):
 def common_words(words_a, b):
     """The words of a that are also in title b. Shops write both 'door bell' and 'doorbell', so that counts too."""
     words_b = [singular(word) for word in word_list(b)]
-    common = set(words_a) & (set(words_b) | set(join_pairs(words_b)))
+    common = set(words_a) & (set(words_b) | set(join_pairs(words_b)) | joined_words(b))
     for joined, pair in join_pairs(words_a).items():
         if joined in words_b:
             common |= set(pair)
@@ -785,20 +880,24 @@ def get_main_words(title):
     return [singular(word) for word in word_list(short_name(title)) if word not in GENERIC_WORDS][:5]
 
 
+def same_code(a, b):
+    """A long model number, like wh1000xm5, is enough on its own."""
+    ways_b = joined_words(b)
+    return any(len(number) >= 5 and re.search("[a-z]", number) and re.search("[0-9]", number) and number in ways_b
+               for number in get_model_numbers(short_name(a)))
+
+
 def same_name(a, b):
     """Are the brand and model of a also in b?"""
-    words_b = words(b)
-
-    # A long model number, like wh1000xm5, is enough on its own
-    for number in get_model_numbers(short_name(a)):
-        if len(number) >= 5 and re.search(r"[a-z]", number) and number in words_b:
-            return True
+    if same_code(a, b):
+        return True
 
     # Otherwise check the main words of the name
     main_words = get_main_words(a)
     if not main_words:
         return False
-    model = main_words[1] if len(main_words) > 1 else main_words[0]     # 'Puma Smashic'
+    place = 2 if " ".join(main_words[:2]) in LONG_BRANDS else 1
+    model = main_words[min(place, len(main_words) - 1)]                 # 'Puma Smashic', 'American Tourister Ivy'
     common = common_words(main_words, b)
     return model in common and len(common) / len(set(main_words)) >= 0.6
 
@@ -818,28 +917,40 @@ def same_model_code(product, other):
     return bool(is_real_code and (code == other_code or code in words(other["title"])))
 
 
+def get_processors(title):
+    return set(re.findall(r"\bi[3579]\b", title.lower()))
+
+
 def find_difference(a, b):
     """Return why these are different products, or '' if we see no difference."""
     ram_a, storage_a = get_memory(a)
     ram_b, storage_b = get_memory(b)
     checks = [
-        ("version", different_words(a, b, VERSION_WORDS)),          # iPhone 16 / 16 Pro
+        ("version", not same_code(a, b) and different_words(a, b, VERSION_WORDS)),          # iPhone 16 / 16 Pro
         ("type of item", different_words(a, b, ACCESSORY_WORDS)),   # iPhone 16 / 16 case
         ("condition", bool(words(a) & USED_WORDS) != bool(words(b) & USED_WORDS)),  # new / pre-owned
         ("model number", different_model_number(a, b)),             # iPhone 16 / 15
+        ("pack size", get_pack(a) != get_pack(b)),                  # 1 / pack of 6
         ("storage", no_overlap(storage_a, storage_b)),              # 128GB / 256GB
         ("RAM", no_overlap(ram_a, ram_b)),                          # 6GB / 8GB
+        ("processor", no_overlap(get_processors(a), get_processors(b))),      # i5 / i7
         ("network", no_overlap(words(a) & {"4g", "5g"}, words(b) & {"4g", "5g"})),
         ("size", different_size(a, b)),                             # 750W / 500W
         ("colour", no_overlap(get_colours(a), get_colours(b))),     # black / teal
         ("shade", get_shade(a) and get_shade(b) and get_shade(a) != get_shade(b)),
-        ("gender", no_overlap(get_genders(a), get_genders(b))),     # men / women
+        ("gender", no_overlap(get_genders(a), get_genders(b)) or ("kids" in get_genders(b)) != ("kids" in get_genders(a))),     # men / women
         ("name", not same_name(a, b)),                              # Smashic / Palermo
     ]
     for name, is_different in checks:
         if is_different:
             return "different " + name
     return ""
+
+
+def important_sizes(title):
+    """The sizes that change the price: 200ml, 750w, 43 inch. Not the battery or the driver inside: '300 mAh battery', '40mm drivers'."""
+    title = re.sub(r"(?i)\d[\d.]* ?mah (?:\w+ )?battery\b|\d[\d.]* ?mm (?:dynamic |massive |powerful |bass |titanium )?drivers?\b", " ", title)
+    return {(unit, amount) for unit in UNITS if unit not in ("gb", "tb", "l", "kg") for amount in amounts(title, unit)}
 
 
 def find_unknown(a, b, is_text=False):
@@ -856,7 +967,7 @@ def find_unknown(a, b, is_text=False):
         unknown.append("colour")
     elif get_shade(a) and get_shade(a) not in words(b):
         unknown.append("shade")
-    if (get_sizes(a) - ram_a - storage_a) - words(b):
+    if important_sizes(a) - important_sizes(b):
         unknown.append("size")
     return ", ".join(unknown)
 
@@ -897,7 +1008,7 @@ def follow_short_link(url, country="IN"):
             real_url = reply.url
     except (requests.RequestException, ValueError):
         return url
-    if site_name(real_url) == site_name(url):
+    if is_home_page(url, real_url) or urlparse(real_url).netloc.removeprefix("www.") == urlparse(url).netloc.removeprefix("www."):
         return url
     log(f"Your short link leads to: {real_url}")
     return real_url
@@ -914,18 +1025,31 @@ def name_from_link(url):
         part_words = [word for word in re.split(r"[-_+\s]+", part) if word and not re.search(r"\d{6}", word)]
         names.append(" ".join(part_words))
     name = max(names, key=lambda text: len(text.split()))
-    name = re.sub(r"^h m\b", "h&m", name)
+    name = re.sub(r"^https? www \S+ com ", "", re.sub(r"^h m\b", "h&m", name))
     brand = next((brand for brand in BRAND_SHOPS if brand in site_name(url).split(".")), "")
     name = name if brand in name.lower() else f"{brand} {name}"
     return name if len(re.findall(r"[a-zA-Z]{2,}", name)) >= 2 and len(name.split()) >= 3 else ""      # not only 'mobile phones'
 
 
+def ask_search_engines(url, country="IN"):
+    """The shop does not show us its page, but a search engine often knows the name of it: 'Regular Fit T-shirt'
+    We do not use the price there: at Ajio it is the MRP, and it can be old."""
+    address = url.split("//")[-1].split("?")[0]
+    with ThreadPoolExecutor() as pool:
+        answers = list(pool.map(lambda engine: run_search(engine, address, 1, country), SEARCH_ENGINES))
+    place = lambda link: (site_name(link), urlparse(link).path.rstrip("/").lower())
+    same = [result for results in answers for result in results if place(result["href"]) == place(url)]
+    if not same:
+        return ""
+    return re.sub(r"^(buy|order|shop for|shop) | online\b.*$|\s*\.\.\..*$", "", same[0]["title"].split(" | ")[0], flags=re.I).strip()
+
+
 def search_by_link_name(url, country="IN"):
-    """The shop refused us, but many links say the product name. Then search for that name."""
-    name = name_from_link(url)
+    """The shop refused us, but many links say the product name. If not, a search engine can know it. Then search for that name."""
+    name = name_from_link(url) or ask_search_engines(url, country)
     if not name:
         return None
-    log(f"Could not read your page. Its link says: {name}. Searching for that name...")
+    log(f"Could not read your page. Its name is: {name}. Searching for that name...")
     return {**product_from_text(name, country), "from_link": url}
 
 
@@ -1070,7 +1194,7 @@ def run_searches(searches, cache, result_pages, country="IN", log=log, on_result
         if cache_key(search) in cache:
             on_results(cache[cache_key(search)]["results"])
     engines = {engine for engine, query in new_searches}
-    with ThreadPoolExecutor(max_workers=len(SEARCH_ENGINES)) as pool:
+    with ThreadPoolExecutor(max_workers=len(MORE_ENGINES)) as pool:
         for answers in pool.map(run_one_engine, engines):
             for search, results in answers.items():
                 if results:
@@ -1110,12 +1234,12 @@ def add_results(shops, results, product, links_per_site):
             links.append(link)
 
 
-def make_web_searches(product, sentences):
+def make_web_searches(product, sentences, engines=SEARCH_ENGINES):
     """The first few search sentences, on every engine."""
     name, country = make_search_text(product), country_of(product)
     words_1, words_2 = [text.format(country=country.search_name, domain=country.domain) for text in country.search_words]
     return [(engine, search.format(product=name, country=country.search_name, words_1=words_1, words_2=words_2))
-            for engine in SEARCH_ENGINES for search in SEARCHES[:sentences]]
+            for engine in engines for search in SEARCHES[:sentences]]
 
 
 def pick_big_shops(product):
@@ -1136,7 +1260,7 @@ def search_free_engines(product, level, early=None):
     """Search with the free engines. Returns {website: [links]}."""
     shops, cache = {}, load_cache()
     for round_number in range(level["shop_rounds"]):
-        searches = make_web_searches(product, level["sentences"]) if round_number == 0 else []
+        searches = make_web_searches(product, level["sentences"], level.get("engines", SEARCH_ENGINES)) if round_number == 0 else []
         for shop_search in make_shop_searches(product, pick_big_shops(product), round_number):
             if shop_search[1].split("site:")[1] not in shops:
                 searches.append(shop_search)
@@ -1163,6 +1287,8 @@ def find_shops(product, level, early=None):
         shops = search_free_engines(product, level, early)
         links, offers = api_links.result(), api_offers.result()     # wait until they finish
 
+    offers = offers + search_apis.offers_of_links(links)
+    links = [link for link in links if not link["href"].startswith("https://google.com/goto")]          # only a person can open these
     links += [{"href": offer["url"], "title": offer["title"]}
               for offer in offers if not is_google_link(offer["url"])]
     add_results(shops, links, product, level["links_per_site"])
@@ -1210,7 +1336,7 @@ def better_first(product):
 def check_pages(product, pages, found, rated, price_readers=()):
     """Check many pages. Adds prices to found and ratings to rated.
     Returns links worth trying again."""
-    give_up = ("different", "article", "page not found")    # the browser will not help here
+    give_up = ("different", "article", "page not found", "product is gone")    # the browser will not help here
     retry = []
     for link, page in pages.items():
         site = site_name(link)
@@ -1303,13 +1429,44 @@ def read_all_pages(browser, product, shops, level, want_prices, early=None, want
     return list(found.values()), retry, rated
 
 
+OTHER_SOURCES = (*search_apis.PRICE_GROUPS, "another page of this shop")      # not the page of your link
+
+
+def your_shop(product):
+    """'nykaa.com' if you gave a link, else ''"""
+    return site_name(product.get("from_link") or product["url"])
+
+
+def ask_for_your_shop(product, offers, level):
+    """Your shop did not show us its price. Google Shopping can know it, so ask once more with the name of that shop."""
+    site, apis = your_shop(product), level["apis"].get("Google Shopping")
+    if product["price"] or not site or not apis:
+        return offers
+    if any(offer["price"] and find_offer_shop(offer, [site]) == site and compare_products(product, {**offer, "barcode": "", "model": ""})[0] for offer in offers):
+        return offers
+    log(f"No price from {site} yet. Asking Google Shopping for this shop...")
+    return offers + search_apis.find_offers(f"{make_search_text(product)} {shop_word(site)}", {"Google Shopping": apis}, log, False, country_of(product).code)
+
+
+def add_your_price(product, found):
+    """We could read your page, but it has no price (JioMart): use the price of an API. Your shop stays only one row."""
+    site = your_shop(product)
+    row = next((item for item in found if site and shop_name(item) == site), None)
+    if row and product["title"] and not product["price"] and not product.get("is_text"):
+        product.update(price=row["price"], currency=row["currency"], found_by=row.get("group") or "another page of this shop")
+        if row["match"] == "Check details":
+            product.update(match=row["match"], reason=row["reason"])
+        found = [item for item in found if item is not row]
+    return found
+
+
 def find_offer_shop(offer, known_sites):
     """Google Shopping gives a name like 'Reliance Digital'. Turn it into a website name."""
     if offer["url"] and not is_google_link(offer["url"]):
         return site_name(offer["url"])
-    seller = re.sub(r"[^a-z0-9]", "", offer["seller"].lower())
+    seller = re.sub(r"[^a-z0-9]", "", re.sub(r" (india|online|official|store)\b", "", offer["seller"].lower()))
     for site in known_sites:
-        if seller and seller in (site.split(".")[0], re.sub(r"[^a-z0-9]", "", site)):
+        if seller and seller in (site.split(".")[0], shop_word(site), re.sub(r"[^a-z0-9]", "", site)):
             return site
     return offer["seller"]
 
@@ -1386,7 +1543,9 @@ def make_notes(product):
         notes.append(f"Your link is from another country: {product['foreign_link']}. It is not in the list, "
                      f"because we compare only prices in {country.name} ({country.currency}).")
     if product.get("found_by"):
-        notes.append("The price of your link was hard to find on its page, so please check it there.")
+        notes.append(f"Your shop did not show its price. This one is from {product['found_by']}, so please check it on the page of the shop."
+                     if product["found_by"] in OTHER_SOURCES
+                     else "The price of your link was hard to find on its page, so please check it there.")
     if product.get("from_link"):
         notes.append(f"{site_name(product['from_link'])} did not let us read your link, so we searched for the name in it: "
                      f"{product['title']}. Colour or size can differ between shops.")
@@ -1479,6 +1638,8 @@ def compare(answer, level_name, choice, country="IN"):
         early = EarlyDownloads(product, level)
         try:
             shops, offers = find_shops(product, level, early)
+            if want_prices and not your_link:
+                offers = ask_for_your_shop(product, offers, level)
 
             log_step(f"STEP 3: Reading {len(shops)} websites")
             if want_reviews:            # finds articles and videos while we read the shops
@@ -1488,7 +1649,9 @@ def compare(answer, level_name, choice, country="IN"):
             early.stop()
         articles, videos = extra.result() if want_reviews else ([], [])
 
-    found = add_api_offers(product, found, offers, [*shops, *country_of(product).big_shops, *country_of(product).fashion_shops])
+    found = add_api_offers(product, found, offers, [*filter(None, [your_shop(product)]), *shops, *country_of(product).big_shops, *country_of(product).fashion_shops])
+    if want_prices and not your_link:
+        found = add_your_price(product, found)
     if product.get("from_link"):
         your_site = site_name(product["from_link"])
         unread = [product["from_link"]] + [link for link in unread if site_name(link) != your_site]

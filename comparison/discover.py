@@ -155,11 +155,12 @@ def is_right_brand(title, wish):
     return any(name.replace(" ", "") in title.lower().replace(" ", "") for name in same)
 
 
-def keep_good(products, wish, country):
+def keep_good(products, wish, country, need_price=True):
+    """need_price=False: a hidden price is fine too, because Amazon already looked only inside the budget."""
     low, high = get_budget(wish, country.currency)
     return [item for item in products
-            if item["title"] and item["price"] and item["currency"] == country.currency
-            and (low or 0) <= item["price"] <= (high or float("inf"))
+            if item["title"] and item["currency"] == country.currency
+            and ((low or 0) <= item["price"] <= (high or float("inf")) if item["price"] else not need_price)
             and is_right_brand(item["title"], wish) and not is_unwanted(item["title"], wish)]
 
 
@@ -205,8 +206,10 @@ def find_candidates(wish, level_name, country="IN", log=print):
     log(f"Searching for: {query}")
     products = keep_good(ask_api(query, level_name, country, log), wish, country)
     if not products:
-        products = keep_good(ask_amazon(query, budget, country, log), wish, country)
-    products.sort(key=lambda item: (item["price"] if wish["sort"] == "price" else 0, -score(item), item["price"]))
+        found = ask_amazon(query, budget, country, log)
+        # Amazon hides the price of products that it does not deliver to the country where this server is
+        products = keep_good(found, wish, country) or keep_good(found, wish, country, need_price=False)
+    products.sort(key=lambda item: ((item["price"] or 0) if wish["sort"] == "price" else 0, -score(item), item["price"] or 0))
     products = merge_copies(products)[:HOW_MANY]
     log(f"Kept {len(products)} different products.")
     if products:

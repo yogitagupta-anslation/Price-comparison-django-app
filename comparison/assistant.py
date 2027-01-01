@@ -46,18 +46,21 @@ def suggest(text, country, level, category=""):
         raise Problem(wish["question"] or "Type a kind of product, for example: phone under 20000.")
     cards = ask_one(discover.find_candidates, wish, level if level in pc.LEVELS else "low", country, pc.show)
     if not cards:
-        raise Problem("We found no products for this. Try a brand and model, or a higher level.")
+        name = countries.get(country).name
+        raise Problem(f"We found no products for this in {name}. Check the country, try a brand and model, or a higher level.")
+    if not any(card["price"] for card in cards):
+        wish["notes"].append(f"{countries.get(country).amazon} hides these prices, because it does not deliver these products to us. "
+                             "Choose one, then we look for its price in the shops.")
     return {"ideas": [], "cards": cards, "notes": wish["notes"]}
 
 
 def recognise(photo, country, level):
-    """A photo -> up to 5 product names to choose from. Only on level ultra."""
-    if level != "ultra":
-        raise Problem("Image search works only on level Ultra.")
+    """A photo -> up to 5 product names to choose from. A higher level uses more ways, see IMAGE_LEVELS in image_search.py."""
     if not photo:
         raise Problem("Choose a photo first.")
     try:
-        return ask_one(image_search.identify, photo, countries.get(country).code, pc.show)
+        return ask_one(image_search.identify, photo, countries.get(country).code, pc.show,
+                       level if level in pc.LEVELS else "low")
     except image_search.PhotoError as error:
         raise Problem(str(error)) from None
 

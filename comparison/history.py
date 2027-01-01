@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
+from statistics import pstdev
 from threading import Thread
 from urllib.parse import parse_qsl, urlencode, urlparse
 
@@ -79,8 +80,9 @@ def plain_link(url):
     if site.endswith("myntra.com") and re.search(r"/\d{5,}(/buy)?$", path):
         return f"{site}/{re.findall(r'[0-9]{5,}', path)[-1]}"
     path = re.sub(r"^/collections/[^/]+(?=/products/)", "", path)           # Shopify: one product in many collections
-    path = re.sub(r"^/[^/]+(?=/p/itm)", "", path)                           # Flipkart: the name in the link can be anything
-    question = sorted((name, value) for name, value in parse_qsl(urlparse(url).query) if not TRACKING.match(name))
+    path = re.sub(r"^(?:/dl)?/[^/]+(?=/p/itm)", "", path)                           # Flipkart: the name in the link can be anything
+    question = sorted((name, value) for name, value in parse_qsl(urlparse(url).query) if not TRACKING.match(name)
+                      and (name == "pid" or site != "flipkart.com"))
     return f"{site}{path}" + (f"?{urlencode(question)}" if question else "")
 
 
@@ -138,6 +140,17 @@ def make_point(day, price, shop, currency):
     return {"date": day, "price": price, "text": countries.money(price, currency), "shop": shop}
 
 
+def describe_points(points):
+    """Is today's price a good one? It needs some days of history to be useful."""
+    prices, latest = [point["price"] for point in points], points[-1]["price"]
+    month = [point["price"] for point in points if point["date"] >= day_before(30)] or prices
+    average = sum(prices) / len(prices)
+    return {"average": round(average, 2), "average_30_days": round(sum(month) / len(month), 2), "latest": points[-1],
+            "percent_below_highest": round(100 * (1 - latest / max(prices)), 1),
+            "volatility": round(100 * pstdev(prices) / average, 1),             # 0 = the price never changes
+            "is_good_time": latest <= min(prices) * 1.03 and latest < average if len(points) >= 7 else None}
+
+
 def for_products(products):
     """The history of the shops in this result, or None. points = the lowest price of every day, and which shop had it."""
     items = {page_id(item): item for item in products if can_save(item)}
@@ -161,7 +174,7 @@ def for_products(products):
     points = list(lowest_of_day.values())
     return {"currency": currency, "since": points[0]["date"], "days": len(points), "points": points, "shops": shops,
             "lowest": min(points, key=lambda point: point["price"]), "highest": max(points, key=lambda point: point["price"]),
-            "average": round(sum(point["price"] for point in points) / len(points), 2)}
+            **describe_points(points)}
 
 
 # =====================================================================

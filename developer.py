@@ -93,6 +93,7 @@ CREDIT_RULES = {
     "SerpApi": "Every month, date not shown", "OpenWeb Ninja": "Every month, date not shown",
     "Zenserp": "Every month, date not shown", "Brave": "Every month, date not shown",
     "DataForSEO": "Money you add does not expire",
+    "Gemini": "Every day",
 }
 
 # Where the developer gets a new key
@@ -108,10 +109,11 @@ KEY_PAGES = {
     "Brave": "https://api-dashboard.search.brave.com",
     "Amazon Creators API": "https://affiliate-program.amazon.in",
     "Flipkart Affiliate": "https://affiliate.flipkart.com",
+    "Gemini": "https://aistudio.google.com/apikey",
 }
 
 # Providers that can make a new key by API: {"Name": function(old keys) -> new keys}
-# EMPTY for now: we found no official way to do this for any of our 11 APIs.
+# EMPTY for now: we found no official way to do this for any of our 12 APIs.
 KEY_MAKERS = {}
 
 
@@ -121,7 +123,7 @@ KEY_MAKERS = {}
 def all_apis():
     """{'Serper': ['SERPER_API_KEY'], ...} Each API once, even if it is in many groups."""
     groups = [*search_apis.PRICE_GROUPS.values(), search_apis.WEB_GROUP]
-    return {name: needed_keys for group in groups for name, function, needed_keys in group}
+    return {name: needed_keys for group in groups for name, function, needed_keys in group} | {"Gemini": search_apis.GEMINI_KEYS}
 
 
 def is_low(left, limit):

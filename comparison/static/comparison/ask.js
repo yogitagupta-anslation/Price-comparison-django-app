@@ -12,10 +12,16 @@ const form = find("form[method]"), product = find("#id_product"), country = find
 const usesServer = form.dataset.voice === "yes" && canRecord();         // else the browser listens, and that is less private
 const HINTS = {
   link: "Paste the link of a product page. Short links work too.",
-  image: "Your photo is sent to Google Lens through SerpApi, which keeps it for 30 days. Ultra uses API credits, up to 3 minutes.",
   voice: usesServer ? "Press Speak and say a product. You can correct the words before you compare. Your voice stays on this server."
     : "Press Speak and say a product. Your browser may send your voice to its own speech service.",
 };
+const IMAGE_HINTS = {
+  low: "Low reads the barcode and the text on the box. Your photo stays on this server.",
+  medium: "Medium also asks Wikipedia about the text on your photo. Your photo stays on this server.",
+  high: "High also searches similar pictures and sends your photo to Google Gemini, which may use it to improve its products.",
+  ultra: "Your photo is sent to Google Gemini, which may use it to improve its products, and to Google Lens through SerpApi, which keeps it for 30 days. Ultra uses API credits, up to 3 minutes.",
+};
+const hint = () => method() === "image" ? IMAGE_HINTS[level.value] : HINTS[method()];
 const PLACEHOLDERS = {
   link: "https://www.amazon.in/dp/...", text: "Product name, or best phone under 20000", voice: "Your words appear here",
 };
@@ -25,22 +31,18 @@ const isLink = text => /^(https?:\/\/\S+|[\w-]+(\.[\w-]+)+\/\S+)$/i.test(text.tr
 
 // ---------- Link, text, image or voice ----------
 const method = () => form.elements.method.value;
-let levelBefore = "low", photo = null, recording = null;       // recording = while we listen
+let photo = null, recording = null;       // recording = while we listen
 
 function showMethod() {
-  const now = method(), isImage = now === "image", wasImage = !find("#drop").hidden;
+  const now = method(), isImage = now === "image";
   product.hidden = isImage;
   product.required = !isImage;                   // else the browser stops an empty hidden box
   find("#drop").hidden = !isImage;
   find("#mic").hidden = isImage;                 // on a computer you see it only in "Voice" (search.css)
   product.placeholder = PLACEHOLDERS[now] ?? "";
-  if (isImage && !wasImage) levelBefore = level.value;
-  if (isImage) level.value = "ultra";
-  if (!isImage && wasImage) level.value = levelBefore;
-  for (const option of level.options) option.disabled = isImage && option.value !== "ultra";      // image search works only in ultra
   if (now !== "voice") recording?.cancel?.();
   closeAnswers();
-  showHint(HINTS[now]);
+  showHint(hint());
 }
 
 function setMethod(value) {
@@ -56,7 +58,7 @@ product.addEventListener("input", () => {
   if (method() === "text" && isLink(product.value)) setMethod("link");
   else if (method() === "link" && product.value && !isLink(product.value) && product.value.includes(" ")) setMethod("text");
 });
-for (const box of [level, country]) box.addEventListener("change", () => showHint(box === country ? HINTS[method()] : undefined));
+for (const box of [level, country]) box.addEventListener("change", () => showHint(box === country || method() === "image" ? hint() : undefined));
 
 
 // The tooltips of the lists: "Level: High"
@@ -86,7 +88,7 @@ async function ask(address, fields, words, onUpload) {
   showHint(words);
   const answer = await send(address, body, onUpload);
   lock(false);
-  showHint(HINTS[method()]);
+  showHint(hint());
   if (!answer || answer.problem) showProblem(answer?.problem ?? "The server did not answer. Please try again.");
   return answer?.problem ? null : answer;
 }
@@ -111,7 +113,7 @@ for (const box of [country, choice]) box.addEventListener("change", () => before
 function takeBack() {
   for (const [box, value] of before) box.value = value;
   before.clear();
-  showHint(HINTS[method()]);
+  showHint(hint());
 }
 
 function useWish(wish) {
@@ -321,7 +323,7 @@ async function listen() {
     form.elements.method.value = "text";
     product.placeholder = PLACEHOLDERS.text;
   }
-  showHint(HINTS[method()]);
+  showHint(hint());
   if (!text) return;
   product.value = text;
   product.focus();

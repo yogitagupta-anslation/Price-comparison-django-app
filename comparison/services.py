@@ -63,7 +63,7 @@ def pick_shops(result, choice):
     if choice == "2":
         return [with_price.get(shop, {**item, "price": None}) for shop, item in rated.items()]
     names = {pc.shop_name(item) for item in products}
-    return products + [{**item, "price": None} for shop, item in rated.items() if shop not in names]
+    return products + [{**item, "price": None} for shop, item in rated.items() if shop not in names and shop != "Google Shopping"]
 
 
 def sort_group(item):

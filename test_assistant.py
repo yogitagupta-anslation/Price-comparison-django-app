@@ -74,9 +74,11 @@ class Suggestions(SimpleTestCase):
                 assistant.waiting.release()
         self.assertEqual(assistant.ask_one(lambda: 1), 1)
 
-    def test_photo_only_in_ultra(self):
-        with self.assertRaises(assistant.Problem):
-            assistant.recognise(object(), "IN", "high")
+    def test_photo_on_every_level(self):
+        with patch.object(image_search, "identify", return_value={}) as identify:
+            for level, used in (("low", "low"), ("high", "high"), ("ultra", "ultra"), (None, "low")):
+                assistant.recognise(object(), "IN", level)
+                self.assertEqual(identify.call_args[0][3], used)
 
 
 class Api(SimpleTestCase):
@@ -96,6 +98,21 @@ class Api(SimpleTestCase):
         with self.assertRaises(pc.requests.RequestException):
             pc.refuse_private(reply("http://127.0.0.1/secret"))
         pc.refuse_private(reply("http://8.8.8.8/"))
+
+
+class HiddenPrices(SimpleTestCase):
+    def test_amazon_hides_the_price(self):
+        """Then the products stay, with a note. If only some prices are hidden, we show the others."""
+        shop, wish = countries.get("US"), assistant.understand("phone under 500", "US")
+        make = lambda title, price: discover.make_product(title, price, "USD", 4.5, 100, "amazon.com", "https://www.amazon.com/dp/1")
+        for prices, count in (((None, None), 2), ((None, 300), 1), ((900, None), 1)):
+            found = [make(f"Samsung Galaxy A{number}5 Phone", price) for number, price in enumerate(prices, 1)]
+            discover.cache.clear()
+            with patch.object(discover, "ask_amazon", return_value=found):
+                self.assertEqual(len(discover.find_candidates(wish, "low", "US", lambda message: None)), count)
+        discover.cache.clear()
+        with patch.object(discover, "find_candidates", return_value=[make("Samsung Galaxy A15", None)]):
+            self.assertIn("hides", assistant.suggest("phone under 500", "US", "low")["notes"][-1])
 
 
 class Shops(SimpleTestCase):

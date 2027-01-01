@@ -273,6 +273,17 @@ def test_link_apis():
         assert fake_answer(answer, function) == [{"title": "A", "href": "u"}], function.__name__
 
 
+def test_price_of_a_web_result():
+    """Google shows a price under some links. A range like 500 - 900 is not one price. The shop comes from the line above the title."""
+    price = {"current": 5499, "currency": "INR", "is_price_range": False}
+    items = [{"type": "organic", "title": "A", "url": "https://google.com/goto?url=x", "price": price, "breadcrumb": "https://www.croma.com › audio"}, {"type": "organic", "title": "B", "url": "https://b.in/b"},
+             {"type": "organic", "title": "C", "url": "https://c.in/c", "price": {**price, "is_price_range": True}}, {"type": "video", "url": "https://y.com/v"}]
+    links = fake_answer({"tasks": [{"status_code": 20000, "result": [{"items": items}]}]}, apis.dataforseo_web)
+    assert [link["href"] for link in links] == ["https://google.com/goto?url=x", "https://b.in/b", "https://c.in/c"]
+    offers = apis.offers_of_links(links)
+    assert [(pc.find_offer_shop(offer, []), offer["price"], offer["currency"]) for offer in offers] == [("croma.com", 5499, "INR")]
+
+
 def test_openwebninja_old_price():
     answer = {"data": {"products": [{"product_title": "A", "price": "₹1,60,900", "original_price": "2% off₹1,64,900"}]}}
     offer = fake_answer(answer, apis.openwebninja_shopping)[0]
@@ -828,13 +839,123 @@ def test_indian_prices():
 
 
 # ---------- Short links ----------
+def test_long_title_of_an_air_purifier():
+    """The size of the room is not a part of the model number."""
+    title = "PHILIPS AC0920/60 Covers Small Rooms up to 30m sq.(690 sqft) 250 m3/h CADR HEPA Portable Room Air Purifier"
+    assert pc.short_name(title) == "PHILIPS AC0920/60"
+    for other in ("Philips AC0920 Air Purifier for Bedroom | Tested at 2000 AQI", "Buy Philips AC0920/60 700Sqft Smart Air Purifier with Real Time AQI"):
+        assert match(title, other), other
+    for other in ("Philips AC0950/60 Smart Air Purifier", "Philips AC0920/10 Air Purifier", "Philips AC0950 Air Purifier"):
+        assert not match(title, other), other
+
+
+def test_old_link_to_a_list():
+    """Vijay Sales sends old products to a list. The first price there is from another product."""
+    assert pc.is_gone("https://www.vijaysales.com/p/230473/realme-buds", "https://www.vijaysales.com/c/truly-wireless-earbuds")
+    assert not pc.is_gone("https://www.myntra.com/29441360", "https://www.myntra.com/shoes/puma/29441360/buy")
+    assert pc.is_gone("https://www.nike.com/in/t/air-force-1", "https://www.nike.in/")
+    assert not pc.is_gone("https://shop.in/products/shirt", "https://shop.in/shirt")
+
+
+def test_search_engine_knows_the_name():
+    page = {"href": "https://hm.com/en_in/productpage.0685816332.html", "title": "Buy Regular Fit T-shirt Online | H&M IN", "body": ""}
+    real, pc.run_search = pc.run_search, lambda *arguments: [page]
+    try:
+        assert pc.ask_search_engines("https://www2.hm.com/en_in/productpage.0685816332.html?x=1") == "Regular Fit T-shirt"
+        assert pc.ask_search_engines("https://www2.hm.com/en_in/productpage.1.html") == ""         # another product
+    finally:
+        pc.run_search = real
+
+
+def test_google_shopping_for_your_shop():
+    """The shop refused us: ask Google Shopping one time more with the name of the shop, but never on level low."""
+    asked, real = [], pc.search_apis.find_offers
+    offer = {**pc.search_apis.make_offer("Lakme Rouge Bloom Lipstick", "https://www.google.com/x", "Nykaa", "₹499"), "source": "Serper", "group": "Google Shopping"}
+    pc.search_apis.find_offers = lambda query, *rest: asked.append(query) or [offer]
+    product = {**pc.product_from_text("Lakme Rouge Bloom Lipstick"), "from_link": "https://www.nykaa.com/lakme/p/17067520"}
+    try:
+        assert pc.ask_for_your_shop(product, [], pc.LEVELS["low"]) == [] and not asked
+        offers = pc.ask_for_your_shop(product, [], pc.LEVELS["medium"])
+        assert len(asked) == 1 and asked[0].endswith(" nykaa")
+        assert pc.ask_for_your_shop(product, offers, pc.LEVELS["medium"]) == offers and len(asked) == 1
+    finally:
+        pc.search_apis.find_offers = real
+    found = pc.add_your_price(product, pc.add_api_offers(product, [], offers, ["nykaa.com"]))
+    assert [(item["shop"], item["price"]) for item in found] == [("nykaa.com", 499)]
+    # JioMart: we can read the page, but it has no price. Then your link gets the price, and there is no second row
+    page = {**product, "url": "https://www.nykaa.com/lakme/p/17067520", "is_text": False, "from_link": "", "match": "Your link"}
+    assert pc.add_your_price(page, found) == [] and page["price"] == 499 and page["found_by"] == "Google Shopping"
+
+
+def test_shop_words():
+    for site, word in {"adidas.co.in": "adidas", "in.puma.com": "puma", "hm.com": "hm", "nykaafashion.com": "nykaafashion", "amazon.co.uk": "amazon"}.items():
+        assert pc.shop_word(site) == word, site
+    for seller, site in {"Nykaa Fashion": "nykaafashion.com", "adidas India": "adidas.co.in", "H&M": "hm.com", "Croma": "croma.com", "AJIO.com": "ajio.com"}.items():
+        assert pc.find_offer_shop({"url": "", "seller": seller}, [site]) == site, seller
+
+
+def test_numbers_in_real_titles():
+    """Real titles of shops. All of these were judged wrongly before 2027-01-01."""
+    same = [("Casio F91W watch", "Casio F-91W-1 Digital Watch"), ("Bajaj Majesty RX11", "Bajaj Majesty RX 11 2000 Watt White Room Heater"),
+            ("Dell Inspiron 15 3520", "Dell Inspiron 15 3520 Core i3 12th Gen Laptop"), ("JBL Tune 770NC", "JBL Tune 770 NC Wireless Headphones"),
+            ("Lakme 9to5 primer matte lipstick", "Lakmé 9 To 5 Primer + Matte Lipstick"), ("Prestige Iris 750 W", "Prestige Iris 750 Watt 3 Jar Mixer Grinder"),
+            ("Redmi Note 13 Pro 5G 256GB", "Xiaomi Redmi Note 13 Pro 5G Smartphone 8+256GB"), ("Philips AC0920", "Philips PureProtect Mini 900 Series Air Purifier AC0920/10"),
+            ("Coca Cola 1000ml", "Coca Cola 1 litre")]
+    different = [("Samsung Galaxy S24 256GB", "Samsung Galaxy S24+ 256GB"), ("Logitech MX Master 3", "Logitech MX Master 3S"), ("iPhone 16", "iPhone 16e 128GB"),
+                 ("JBL Flip 6", "JBL Flip 5 with 6 months warranty"), ("Lenovo LOQ i5 laptop", "Lenovo LOQ i7 laptop"), ("Intel Core i5-13400F", "Intel Core i5-12400F"),
+                 ("Maggi noodles 280g", "Maggi noodles 280g (Pack of 6)"), ("Milton Thermosteel 1 litre", "Milton Thermosteel 500ml"), ("Nikon Z6 II", "Nikon Z6 III"),
+                 ("American Tourister Ivy 68 cm", "American Tourister Heat Wave 68 cm"), ("JBL Tune 770NC", "Restored JBL Tune 770NC"), ("Puma Smash v2", "Puma Smash v2 Kid's Sneakers")]
+    for pairs, answer in ((same, True), (different, False)):
+        for a, b in pairs:
+            product = pc.product_from_text(a)
+            match, reason = pc.compare_products(product, {**product, "title": b, "is_text": False})
+            assert bool(match) == answer, f"{a} | {b} | {reason}"
+
+
+def test_details_inside_and_used_items():
+    link = {**pc.product_from_text("x y"), "is_text": False, "title": "boAt Rockerz 450 | Headphones with 15 Hours Playback, 40mm Dynamic Driver, 300 mah Battery"}
+    match = lambda title: pc.compare_products(link, {**link, "title": title})[0]
+    assert match("Boat Rockerz 450 On Ear Bluetooth Headphones") == "Likely"            # the battery is not a size that you choose
+    assert match("boAt Rockerz 450 Headphone Open Box 3 Month Warranty") == ""
+    bank = {**link, "title": "Mi Power Bank 20000mAh"}
+    assert pc.compare_products(bank, {**bank, "title": "Mi Power Bank 10000mAh"})[0] == ""
+
+
+def test_microdata():
+    """A shop without JSON-LD"""
+    html = """<html><body><div itemscope itemtype="https://schema.org/Product"><h1 itemprop="name">Prestige Iris 750 W Mixer</h1><span itemprop="gtin13">8901365123456</span>
+    <div itemprop="offers" itemscope itemtype="https://schema.org/Offer"><meta itemprop="price" content="3299"><meta itemprop="priceCurrency" content="INR">
+    <link itemprop="availability" href="https://schema.org/InStock"></div></div></body></html>"""
+    product = pc.read_product(html, "https://shop.in/p/1")
+    assert (product["title"], product["price"], product["currency"], product["stock"], product["barcode"]) == ("Prestige Iris 750 W Mixer", 3299, "INR", "In stock", "8901365123456")
+
+
+def test_engines():
+    product = pc.product_from_text("iphone 16")
+    assert {engine for engine, search in pc.make_web_searches(product, 2)} == {"yandex", "yahoo"}
+    assert "brave" in pc.LEVELS["high"]["engines"] and "engines" not in pc.LEVELS["medium"]
+
+
+def test_mood():
+    assert pc.reviews.find_mood("The sound is excellent and the battery life is great. We love it.") == "Positive"
+    assert pc.reviews.find_mood("Terrible battery, bad sound and an awful fit. Do not buy this.") == "Negative"
+    assert pc.reviews.find_mood("") == ""
+
+
+def test_one_shop_has_one_name():
+    links = {"https://dl.flipkart.com/dl/a/p/itm1": "flipkart.com", "https://www.flipkart.com/a": "flipkart.com", "https://m.shop.co.uk/a": "shop.co.uk",
+             "https://luxury.tatacliq.com/a": "luxury.tatacliq.com", "https://dl.com/a": "dl.com", "https://mobile.de/a": "mobile.de", "https://[": ""}
+    for link, name in links.items():
+        assert pc.site_name(link) == name, link
+
+
 def test_short_links():
     class Reply:
         def __init__(self, url): self.url = url
         def __enter__(self): return self
         def __exit__(self, *error): pass
     real, asked = "https://www.amazon.in/dp/B0HG96MZ9P?ref=x", []
-    leads_to = {"https://amzn.in/d/00igwnvg": real, "https://www.shop.in/a": "https://shop.in/a?new=1"}
+    leads_to = {"https://amzn.in/d/00igwnvg": real, "https://www.shop.in/a": "https://shop.in/a?new=1", "https://nike.com/t/a": "https://www.nike.in/"}
 
     def fake_get(url, **options):
         asked.append(url)
@@ -845,6 +966,7 @@ def test_short_links():
     try:
         assert pc.follow_short_link("https://amzn.in/d/00igwnvg") == real
         assert pc.follow_short_link("https://www.shop.in/a") == "https://www.shop.in/a"       # the same website
+        assert pc.follow_short_link("https://nike.com/t/a") == "https://nike.com/t/a"
         assert pc.follow_short_link("https://broken.in/x") == "https://broken.in/x"
         long_link = "https://www.shop.in/" + "a" * 60
         assert pc.follow_short_link(long_link) == long_link and long_link not in asked

@@ -8,19 +8,27 @@ You can speak Hindi, Hinglish, English, Arabic and many more languages: the mode
 
 Install once:   pip install faster-whisper
                 python -c "from faster_whisper import download_model; download_model('small')"       (about 480 MB)
+For Hindi, Arabic and all other languages a bigger model is much better with real voices (about 1.5 GB, optional):
+                python -c "from faster_whisper import download_model; download_model('medium')"
+The small model still hears which language it is, and does English alone, because it is faster.
 Nothing is saved on disk, and nothing is downloaded during a search.
 Test it:        python test_voice.py
 """
 
 import importlib.util
 import io
+import os
 import re
 import threading
 import wave
 
 import numpy as np
 
+from comparison import languages
+
 MODEL = "small"
+BIG_MODEL = "medium"         # for all languages except English, if it is installed
+THREADS = min(8, os.cpu_count() or 4)
 RATE = 16000                # samples in one second
 MAX_BYTES = 600_000
 MAX_SECONDS = 15
@@ -34,6 +42,8 @@ BRANDS = ("iPhone 16 Pro, Samsung Galaxy S24, OnePlus 13, Nothing Phone, Google 
           "JBL, Bose, MacBook, iPad, AirPods, PlayStation 5, Asus, Lenovo, HP, Dell, LG, Nike, Adidas, Puma, Dyson")
 COUNTRY_BRANDS = {"IN": ", boAt, Noise, Croma, Flipkart, rupees, lakh", "AE": ", Noon, dirhams", "GB": ", Currys, Argos, pounds"}
 
+HOME_LANGUAGES = {"IN": "hi", "AE": "ar"}         # when the model is not sure which language it hears
+
 load_lock = threading.Lock()        # the model is loaded only once
 hear_lock = threading.Lock()        # only one clip at a time, because it uses the whole processor
 loaded = {}
@@ -46,25 +56,25 @@ class VoiceError(Exception):
 # =====================================================================
 # THE MODEL
 # =====================================================================
-def is_ready():
-    """Quick check, without loading the model."""
+def is_ready(model=MODEL):
+    """Is this model on this computer? Quick check, without loading it."""
     if not importlib.util.find_spec("faster_whisper"):
         return False
     from huggingface_hub import try_to_load_from_cache
     files = ("model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
-    return all(isinstance(try_to_load_from_cache(f"Systran/faster-whisper-{MODEL}", name), str) for name in files)
+    return all(isinstance(try_to_load_from_cache(f"Systran/faster-whisper-{model}", name), str) for name in files)
 
 
-def get_model():
-    """Load the model the first time, then keep it in memory."""
+def get_model(model=MODEL):
+    """Load a model the first time, then keep it in memory."""
     with load_lock:
-        if "model" not in loaded:
+        if model not in loaded:
             try:
                 from faster_whisper import WhisperModel
-                loaded["model"] = WhisperModel(MODEL, device="cpu", compute_type="int8", local_files_only=True)
+                loaded[model] = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=THREADS, local_files_only=True)
             except Exception as error:
                 raise VoiceError("Voice search is not installed on this server yet.") from error
-        return loaded["model"]
+        return loaded[model]
 
 
 # =====================================================================
@@ -87,14 +97,40 @@ def read_wav(wav_bytes):
     return np.frombuffer(data[:len(data) // 2 * 2], dtype="<i2").astype(np.float32) / 32768
 
 
-def listen(sound, brands):
+def listen(sound, brands, country="IN"):
     """The model writes English words, whatever language you speak."""
     settings = dict(task="translate", vad_filter=True, temperature=0, condition_on_previous_text=False, max_new_tokens=LONGEST_ANSWER)
     for names in (brands, None):
-        parts = list(get_model().transcribe(sound, hotwords=names, **settings)[0])          # the real work happens here
+        parts, info = get_model().transcribe(sound, hotwords=names, **settings)
+        if info.language_probability < 0.5 and country in HOME_LANGUAGES:       # "sabse sasta Samsung phone" sounds a bit like English
+            settings["language"] = HOME_LANGUAGES[country]
+            parts, info = get_model().transcribe(sound, hotwords=names, **settings)
+        if info.language != "en" and (better := listen_better(sound, info.language)):
+            return better
+        if info.language == "ar" and (arabic := read_arabic(sound)):
+            return arabic
+        parts = list(parts)             # the real work happens here
         if all(part.compression_ratio < 2.4 for part in parts):
             break                       # above 2.4 it only repeats a brand: "Samsung Galaxy S25 Samsung Galaxy S25 ...". Then without the names
     return " ".join(part.text.strip() for part in parts)
+
+
+def listen_better(sound, language):
+    """The big model, without the names of the brands: on real voices they made it repeat "Samsung Galaxy S24". "" if it is not installed."""
+    if BIG_MODEL not in loaded and not is_ready(BIG_MODEL):
+        return ""
+    parts, info = get_model(BIG_MODEL).transcribe(sound, task="translate", language=language, beam_size=2, vad_filter=True, temperature=0,
+                                                  condition_on_previous_text=False, max_new_tokens=LONGEST_ANSWER)
+    parts = list(parts)
+    return " ".join(part.text.strip() for part in parts) if all(part.compression_ratio < 2.4 for part in parts) else ""
+
+
+def read_arabic(sound):
+    """Translating a few Arabic words often goes wrong. So first write them in Arabic, and use our own word list.
+    Returns "" if one of the words is not in the list."""
+    parts, info = get_model().transcribe(sound, task="transcribe", language="ar", vad_filter=True, temperature=0, max_new_tokens=LONGEST_ANSWER)
+    text = languages.to_english(" ".join(part.text.strip() for part in parts))
+    return "" if re.search(f"[{languages.LETTERS}]", text) else text
 
 
 def hear(wav_bytes, country="IN"):
@@ -105,7 +141,7 @@ def hear(wav_bytes, country="IN"):
     if not hear_lock.acquire(timeout=WAIT_SECONDS):
         raise VoiceError("Many people are speaking now. Please try again.")
     try:
-        text = listen(sound, BRANDS + COUNTRY_BRANDS.get(country, ""))
+        text = listen(sound, BRANDS + COUNTRY_BRANDS.get(country, ""), country)
     except VoiceError:
         raise
     except Exception as error:
@@ -210,6 +246,18 @@ BEFORE = (      # (find, replace) before the numbers are read
     (r"\bi phone\b", "iphone"),
     (r"(?<=\d\d),?000 ?k\b", "000"),                               # "bees hazaar ke" -> "20000K"
     (r"^((?:rs\.? ?|₹)?\d{4,}(?: rupees)?) under (?!rs|[\d₹$£]|armou?r)", r"under \1 "),       # Hindi order: "20000 under phone"
+    (r"\b(?:is |of )?(?:up to|upto|worth|inside|in) (?:rs\.? ?|₹ ?)(?=\d{3})", "under "),       # translated Hindi: "a phone worth Rs. 20000"
+    (r"\b(?:is |of )?(?:up to|upto|worth|inside) (?=\d{4})", "under "),
+    (r"\b(?:with|for|of) (?:rs\.? ?)?(\d{3,}) rupees\b", r"under \1"), (r"\b(?:below|under) the (?=\d{3})", "under "),
+    (r"^(\d{2,3}000) (?!pieces?\b|watts?\b|w\b|mah\b|ml\b|btu\b|rpm\b|under\b|rupees\b)(\D+)$|^(\d000) (?!pieces?\b|watts?\b|w\b|mah\b|ml\b|btu\b|rpm\b|under\b|rupees\b)(\D+)$",
+     lambda found: f"{found[2] or found[4]} under {found[1] or found[3]}"),      # "5000 Nike shoes"
+    (r"\b(?:for|in|within) (?:rs\.? ?|₹ ?)?(?=\d{4,}$)", "under "), (r"\bsonica\b", "Sony"),        # "Laptop for 50000", "Sony ka TV"
+    (r"(?<=\d) dh\b", " dirhams"),
+    (r"^i (?:need|want|am looking for) (?:an? )?(?=.* under \d)", ""),
+    (r"\b(?:subsea|sabse|sub se) s[au]st\w{1,3}\b", "cheapest"),                 # sabse sasta
+    (r"^the price (?:of )?(.+)$", r"\1 price"), (r"^the (.+ price)$", r"\1"),
+    (r"^the (\w+) of (\w+)\b", r"\2 \1"),                       # "the TV of Sony"
+    (r"^a (?=\w+ under )", ""),
     (r"\bplay station\b", "playstation"),
     (r"\b(one|1) plus\b(?! (one|1)\b)", "oneplus"),
     (r"\b(four|4) k\b", "4k"), (r"\b(eight|8) k\b", "8k"), (r"\b(four|4) g\b(?! b\b)", "4g"), (r"\b(five|5) g\b(?! b\b)", "5g"),
@@ -220,7 +268,7 @@ BEFORE = (      # (find, replace) before the numbers are read
 )
 AFTER = (       # and after it
     (r"\b(\d+) (gb|tb|k)\b", r"\1\2"),                              # 128 gb -> 128gb
-    (r"\b(\d{1,2})(128|256|512)(gb)\b", r"\1 \2\3"),               # pixel 9256gb = pixel 9 256gb
+    (r"\b([a-z]?\d{1,2})(128|256|512)(gb)\b", r"\1 \2\3"),               # pixel 9256gb = pixel 9 256gb
     (r"\b(720|1080|1440) p\b", r"\1p"),
     (r"\b(oneplus \d+) ([rt])\b", r"\1\2"),                         # oneplus 13 r
     (r"\b(phone|pixel) (\d) a(?= \d| under|$)", r"\1 \2a"),         # pixel 9 a

@@ -22,6 +22,12 @@ Voice search needs a speech model (one time, 486 MB). Without it, your browser's
 python -c "from faster_whisper import download_model; download_model('small')"
 ```
 
+For real voices in Hindi, Arabic and other languages, also install the better model (one time, 1.5 GB):
+
+```
+python -c "from faster_whisper import download_model; download_model('medium')"
+```
+
 Or in the terminal (1 = prices, 2 = reviews and ratings, 3 = both):
 
 ```
@@ -35,7 +41,7 @@ python price_compare.py "iphone 18 pro" medium 3 US
 |---|---|
 | Link | finds the same product in other shops |
 | Text | a name, or a sentence: `best phone under 20000`, `cheapest iphone 16 in dubai`, `reviews of sony wh-1000xm5`, `s24 vs iphone 15`. Also Hinglish, Hindi and Arabic: `20 हजार के अंदर अच्छा फोन` |
-| Image | only level ultra. Barcode, text on the box and Google Lens (SerpApi) suggest products, you choose one |
+| Image | a photo suggests products, you choose one. Low: barcode and text on the box. Medium: + Wikipedia and Wikidata. High: + pictures that look like yours (CLIP, install once: `python -m comparison.looks`, about 155 MB) and Gemini, a vision model (`GEMINI_API_KEY`, free calls every day; on the free tier Google may use the photos to improve its products). Ultra: + Google Lens (SerpApi, 1 credit) |
 | Voice | speak English, Hindi, Hinglish, Arabic or another language. The words appear in English in the box, you correct them and press Enter |
 
 | Level | What it uses |

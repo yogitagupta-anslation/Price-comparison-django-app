@@ -232,6 +232,7 @@ ERROR_WORDS = (
     ("brave.com", "quota_limited", "finished"), ("brave.com", "credit_exhausted", "finished"),
     ("brave.com", "usage_limit_exceeded", "finished"), ("brave.com", "rate_limited", "busy"),
     ("brave.com", "token_invalid", "invalid"),
+    ("generativelanguage.google", "quota_exceeded", "finished"), ("generativelanguage.google", "api key not valid", "invalid"),
 )
 # What the number of an error means at each provider
 ERROR_NUMBERS = {
@@ -489,15 +490,25 @@ def serper_web(query, country=INDIA):
     return [make_result(item.get("title"), item.get("link")) for item in data.get("organic") or []]
 
 
+def shop_of(item):
+    """The website of a DataForSEO result. Its link is often 'https://google.com/goto?url=...', but the line above the title tells the shop:
+    'https://www.croma.com › headphones' -> 'croma.com'"""
+    found = re.match(r"(?:https?://)?(?:www\.)?([\w-]+(?:\.[\w-]+)+)", item.get("breadcrumb") or "")
+    return found[1].lower() if found else ""
+
+
 def dataforseo_web(query, country=INDIA):
-    data = call("POST", "https://api.dataforseo.com/v3/serp/google/organic/live/regular",
+    data = call("POST", "https://api.dataforseo.com/v3/serp/google/organic/live/advanced",
                 auth=(key("DATAFORSEO_LOGIN"), key("DATAFORSEO_PASSWORD")),
                 json=[{"keyword": query, "location_code": country.dataforseo, "language_code": "en"}])
     results = []
     for task in data.get("tasks") or []:
         for result in task.get("result") or []:
-            results += [make_result(item.get("title"), item.get("url"))
-                        for item in result.get("items") or [] if item.get("url")]
+            for item in result.get("items") or []:
+                if item.get("type", "organic") == "organic" and item.get("url"):
+                    price = item.get("price") or {}         # the price that Google shows under the link. Not for every shop
+                    exact = {} if price.get("is_price_range") or not price.get("current") else {"price": price["current"], "currency": price.get("currency"), "shop": shop_of(item)}
+                    results.append({**make_result(item.get("title"), item["url"]), **exact})
     return results
 
 
@@ -532,6 +543,7 @@ PRICE_GROUPS = {
         ("Search1API", search1api_flipkart, ["SEARCH1API_KEY"]),
     ],
 }
+GEMINI_KEYS = ["GEMINI_API_KEY"]          # only for photos, see vision.py
 WEB_GROUP = [
     ("Brave", brave_web, ["BRAVE_API_KEY"]),
     ("Serper", serper_web, ["SERPER_API_KEY"]),
@@ -653,6 +665,12 @@ def find_offers(query, apis, log=print, use_all=False, country="IN"):
     names = [name for name in PRICE_GROUPS if name in apis and (is_india or name != "Flipkart")]
     with ThreadPoolExecutor(max_workers=len(PRICE_GROUPS)) as pool:
         return [offer for offers in pool.map(offers_of, names) for offer in offers]
+
+
+def offers_of_links(links):
+    """Some web results already show a price. That helps for shops that do not let us read their page."""
+    return [{**make_offer(link["title"], link["href"], link["shop"], link["price"], link["currency"]), "source": "Google search", "group": "Web search"}
+            for link in links if link.get("price")]
 
 
 def find_links(query, apis, log=print, use_all=False, country="IN"):

@@ -22,7 +22,7 @@ from comparison import search_apis
 
 LOGIN_HOURS = 12
 BUTTONS = [("replace", "Replace"), ("test", "Test"), ("rename", "Rename"), ("remove", "Remove")]       # for every key
-ALSO_USED_FOR = {"SerpApi": ["Image search (Ultra)"]}         # not a group in search_apis.py
+ALSO_USED_FOR = {"SerpApi": ["Image search (Ultra)"], "Gemini": ["Image search (High, Ultra)"]}         # not a group in search_apis.py
 
 
 # =====================================================================
